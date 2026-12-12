@@ -76,6 +76,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   - **Mô hình đang phục vụ đã đổi:** 12/12 lúc 14h37 sinh viên bấm triển khai trên cổng, v4 (Naive) → **v5 (Trung bình trượt, WAPE 77,38%)**; v4 ở Archived, quay lại được từ tab “Thí nghiệm và phiên bản”. Nhật ký: `data/portal/model_audit.jsonl`. Báo cáo, slide, tài liệu ôn tập và video vẫn ghi Naive v4.
   - Lỗi COD (`is_cod` bị rơi khi hợp nhất schema) đã sửa ngày 13/12, xem mục dưới.
 
+- **Bù ngày thiếu dữ liệu (13/12/2026, theo yêu cầu sinh viên):** nhật ký `docs/04-pipeline-updates/lan-19-bu-ngay-thieu-du-lieu-2026-12-13.md`. Kho có 196.064 dòng đơn, 01/01–12/12 không còn ngày trống.
+  - `python scripts/fill_missing_days.py [--apply]`: mặc định diễn tập; gửi qua Kafka; đơn bù mang tiền tố `SIM26GAP-`; cùng seed với `SIM26NOV-` nên nối liền. Dữ liệu bù là mô phỏng, phải nói rõ khi trình bày.
+  - `Fact_Forecast_Predictions` chỉ thêm, trùng khóa phát hành thì bỏ qua: bổ sung lịch sử mà ngày cuối không đổi thì dự báo đã lưu **không** tự cập nhật. Ngày 13/12 đã xóa 1.036 dòng v5 cũ (sinh viên duyệt) và tính lại: 4.741 → 25.310 sản phẩm.
+
 - **Hoàn thiện giao diện cổng (13/12/2026):** nhật ký `docs/04-pipeline-updates/lan-18-hoan-thien-giao-dien-cong-2026-12-13.md`. 312 test thường đạt.
   - Nhận định ở Tổng quan (việc cần chú ý, phân rã LMDI) là hàm thuần theo luật trong `portal/insights.py`; bộ lọc nằm trên địa chỉ trang (`?ky=&san=`); trang mới Sản phẩm (`/api/catalog`) và Power BI.
   - Sửa tệp trong `portal/static/` thấy ngay; sửa Python trong `portal/` phải restart service `portal`.
