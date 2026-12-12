@@ -87,12 +87,23 @@ export const algorithmName = (a) => ({ naive: 'Naive', seasonal_naive: 'Seasonal
 export const tag = (text, tone = '') => h('span', { class: `tag ${tone}` }, text);
 export const card = (title, side, ...body) => h('section', { class: 'card' }, title && h('header', {}, h('h2', {}, title), side && (typeof side === 'string' ? h('span', {}, side) : side)), ...body);
 export const stat = (label, value, sub, word) => h('div', { class: 'stat' }, h('div', { class: 'label' }, label), h('div', { class: 'value' + (word ? ' word' : '') }, value), sub && h('div', { class: 'delta' }, sub));
+// Một dải số liệu trong cùng một khung. items = [{ label, value, sub, word }]
+export const strip = (...items) => h('div', { class: 'strip' }, items.filter(Boolean).map((i) => stat(i.label, i.value, i.sub, i.word)));
+export const skeleton = () => h('div', { class: 'skeleton', role: 'status', 'aria-label': 'Đang tải' }, h('i', { style: { width: '320px', height: '34px' } }), h('i', { style: { height: '104px' } }), h('div', {}, h('i', { style: { height: '400px' } }), h('i', { style: { height: '400px' } })));
 export const empty = (title, text, ...actions) => h('div', { class: 'empty' }, h('b', {}, title), text, actions.length > 0 && h('div', { class: 'row', style: { justifyContent: 'center', marginTop: '12px' } }, actions));
 export const head = (title, text, ...actions) => h('div', { class: 'head' }, h('div', {}, h('h1', {}, title), text && h('p', {}, text)), actions.length > 0 && h('div', { class: 'row' }, actions));
 
 // Tìm không phân biệt hoa thường và dấu tiếng Việt: "noi chien" khớp "Nồi chiên".
 const fold = (text) => String(text ?? '').normalize('NFD').replace(/\p{M}/gu, '').replace(/đ/gi, 'd').toLowerCase();
 export const matches = (search, ...texts) => { const all = fold(texts.join(' ')); return fold(search).split(/\s+/).every((word) => all.includes(word)); };
+
+// Bộ lọc nằm trên địa chỉ trang để tải lại, quay lại hoặc gửi liên kết vẫn đúng màn hình đang xem.
+export function setQuery(values) {
+  const url = new URLSearchParams();
+  for (const [key, value] of Object.entries(values)) if (value !== '' && value !== null && value !== undefined) url.set(key, value);
+  const text = url.toString();
+  history.replaceState(null, '', location.hash.split('?')[0] + (text ? '?' + text : ''));
+}
 
 export const productHref = (sku) => '#/san-pham/' + encodeURIComponent(sku);
 export const URGENCY_TONE = { 'Đặt ngay': 'bad', 'Đặt trong tuần': 'warn', 'Chưa cần đặt': 'ok' };

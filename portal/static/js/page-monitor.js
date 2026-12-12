@@ -1,4 +1,4 @@
-import { action, ago, algorithmName, api, card, clock, dec, fill, fine, grafanaUrl, h, head, num, seconds, segmented, stamp, stat, table, tabs, tag, ticker } from './core.js';
+import { action, ago, algorithmName, api, card, clock, dec, fill, fine, grafanaUrl, h, head, num, seconds, segmented, skeleton, stamp, stat, table, tabs, tag, ticker } from './core.js';
 import { lines, split } from './charts.js';
 
 const LEVELS = { 'Nguy cấp': ['var(--bad-mark)', '#fff'], 'Cần đặt': ['var(--warn-mark)', '#191919'], 'Ổn định': ['#0a7d1c', '#fff'] };
@@ -30,7 +30,24 @@ function withRange(root, signal, path, draw) {
   return ticker(signal, () => (body.matches(':hover') && body.childNodes.length ? null : load()), 15000);
 }
 
-const metrics = (root, signal) => withRange(root, signal, '/api/monitoring/panels', (data) => h('div', { class: 'grid g2' }, data.panels.map((p) => card(p.title, p.note, plot(p, data, 190)))));
+// Trị số hiện tại đứng trước biểu đồ: nhìn là biết đang tốt hay xấu, rồi mới đọc diễn biến.
+function latest(p) {
+  const main = p.series[0]?.points ?? [];
+  if (!main.length) return null;
+  const now = main.at(-1)[1], peak = Math.max(...main.map((x) => x[1])), good = now < p.threshold;
+  return h('div', { class: 'reading' }, h('b', {}, unit(p.unit)(now)), p.threshold ? tag(good ? 'Trong ngưỡng' : 'Vượt ngưỡng', good ? 'ok' : 'bad') : null, h('span', { class: 'small muted' }, `${p.series.length > 1 ? `${p.series[0].name}. ` : ''}Cao nhất trong khoảng xem: ${unit(p.unit)(peak)}`));
+}
+
+async function metrics(root, signal) {
+  const tiles = h('div', { class: 'tiles', role: 'group', 'aria-label': 'Trạng thái dịch vụ' }), charts = h('div', {});
+  fill(root, tiles, charts);
+  ticker(signal, async () => {
+    const { services } = await api('/api/services');
+    if (!signal.aborted) fill(tiles, services.map((s) => h(s.link ? 'a' : 'div', { class: s.ok ? '' : 'down', href: s.link, target: s.link ? '_blank' : null, rel: s.link ? 'noopener' : null, title: s.note + (s.link ? '. Bấm để mở' : '') },
+      h('span', { class: `dot ${s.ok ? 'ok' : 'bad'}` }), s.name, s.ok ? h('span', { class: 'sr' }, 'hoạt động') : h('small', {}, `Sự cố${s.error ? `: ${s.error}` : ''}`))));
+  }, 20000);
+  await withRange(charts, signal, '/api/monitoring/panels', (data) => h('div', { class: 'grid g2' }, data.panels.map((p) => card(p.title, p.note, latest(p), plot(p, data, 180)))));
+}
 
 async function grafana(root, signal) {
   const link = await grafanaUrl();
@@ -97,7 +114,7 @@ export default async function render(root, signal, sub) {
   let local = null;
   const open = (key) => {
     local?.abort(); local = new AbortController(); signal.addEventListener('abort', () => local.abort());
-    fill(body, h('p', { class: 'muted' }, 'Đang tải…'));
+    fill(body, skeleton());
     Promise.resolve({ 'chi-so': metrics, grafana, 'canh-bao': alerts, 'truy-van': explorer }[key](body, local.signal)).catch((e) => fill(body, h('div', { class: 'note bad' }, e.message)));
   };
   const current = TABS.some(([k]) => k === sub) ? sub : 'chi-so';

@@ -2,8 +2,11 @@
 
 Không cần Docker: Kafka, MLflow, PostgreSQL được thay bằng đối tượng giả.
 """
+import csv
 import io
 import json
+import re
+from datetime import date, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -15,7 +18,7 @@ pytest.importorskip("multipart")
 from fastapi.testclient import TestClient
 
 from portal import app as web
-from portal import connectors, flow, ingest, jobs, models, monitoring, reporting
+from portal import connectors, flow, ingest, insights, jobs, models, monitoring, reporting
 
 SHOPEE = {"order_sn": "A1", "item_sku": "SKU-1", "quantity": "2", "order_status": "SHIPPED", "create_time": "2026-12-01 08:00:00",
           "original_price": "150000", "total_order_value": "300000", "buyer_total_amount": "285000", "phone": "0900000000"}
@@ -298,10 +301,100 @@ def test_throughput_uses_offset_difference():
 
 def test_purchase_order_neutralizes_spreadsheet_formulas(client, monkeypatch):
     item = {"sku": "=1+1", "product_name": "@x", "abc_class": "A", "on_hand": 1, "reorder_point": 5.0, "recommended_order_qty": 4.0,
-            "urgency": "Đặt ngay", "order_by_date": None, "order_value": 10.0, "reason": "thiếu"}
+            "urgency": "Đặt ngay", "order_by_date": None, "price": 2.5, "reason": "thiếu"}
     monkeypatch.setattr(reporting, "replenishment", lambda: {"items": [item, {**item, "sku": "Z", "recommended_order_qty": 0}], "evaluated_on": "2026-12-12"})
     text = client.get("/api/business/order.csv").text
     assert "'=1+1" in text and "'@x" in text and "Z" not in text.splitlines()[-1]
+
+
+def test_purchase_order_uses_the_quantities_the_manager_chose(client, monkeypatch):
+    item = {"product_name": "Sản phẩm", "abc_class": "A", "on_hand": 1, "reorder_point": 5.0, "recommended_order_qty": 4.0, "urgency": "Đặt ngay",
+            "order_by_date": None, "price": 2000.0, "reason": "thiếu"}
+    monkeypatch.setattr(reporting, "replenishment", lambda: {"items": [{**item, "sku": s} for s in ("A:1", "B", "C")], "evaluated_on": "2026-12-13"})
+
+    def order(*chosen):
+        return client.get("/api/business/order.csv", params={"chon": list(chosen)})
+    lines = list(csv.DictReader(io.StringIO(order("A:1:7", "C:2").text.lstrip("\ufeff"))))
+    assert [(r["SKU"], r["Số lượng đề xuất"], r["Số lượng đặt"], r["Giá trị theo giá bán (VND)"]) for r in lines] == [
+        ("A:1", "4", "7", "14000"), ("C", "4", "2", "4000")]
+    for bad in ("B:0", "B:-3", "B:1.5", "B:", "B:1000001", "lạ:3"):
+        assert order(bad).status_code == 400, bad
+    assert order(*["B:1"] * 301).status_code == 400
+
+
+# ───────── Nhận định ở trang Tổng quan ─────────
+
+def total(orders=0, cancelled=0, revenue=0.0, active_days=0):
+    return {"orders": orders, "cancelled": cancelled, "revenue": revenue, "active_days": active_days}
+
+
+def test_revenue_drivers_add_up_to_the_exact_change():
+    before, now = total(18195, 2420, 9.22e9), total(29105, 14997, 7.14e9)
+    found = insights.drivers(now, before)
+    effect = {d["key"]: d["effect"] for d in found}
+    assert sum(effect.values()) == pytest.approx(7.14e9 - 9.22e9, abs=1)
+    assert effect["orders"] > 0 > effect["kept"] and effect["value"] < 0
+    assert sum(d["effect"] for d in insights.drivers(before, before)) == 0
+    # Không có kỳ trước, hoặc mọi đơn đều hủy, thì không tách được chứ không báo lỗi.
+    assert insights.drivers(now, total()) is None
+    assert insights.drivers(total(5, 5, 0.0), before) is None
+
+
+def sales(*cancelled, orders=100):
+    return [{"day": date(2026, 11, 1) + timedelta(days=i), "orders": orders, "cancelled": c} for i, c in enumerate(cancelled)]
+
+
+def test_cancel_peak_needs_a_real_concentration():
+    peak = insights.cancel_peak(sales(5, 5, 90, 5, 5, 5))
+    assert peak["days"] == [date(2026, 11, 3)] and peak["rate_without"] == pytest.approx(5)
+    assert insights.cancel_peak(sales(*[10] * 12)) is None
+    assert insights.cancel_peak(sales(90, 5)) is None, "kỳ quá ít ngày bán"
+    assert insights.cancel_peak(sales(0, 0, 0, 0, 0)) is None and insights.cancel_peak([]) is None
+
+
+def stock(**extra):
+    return {"product_name": "Nồi chiên", "recommended_order_qty": 0, "urgency": "Chưa cần đặt", "on_hand": 10, "order_by_date": None,
+            "inventory_age_days": 0, "days_of_cover": 20, "price": 1000.0, **extra}
+
+
+def test_attention_puts_urgent_work_first_and_stays_silent_when_all_is_well():
+    today, later = date(2026, 12, 13), date(2026, 12, 26)
+    calm = total(100, 5, 1e6, 30)
+    assert insights.attention(calm, calm, sales(5), 30, [stock()], later, today) == []
+    items = [stock(recommended_order_qty=5, urgency="Đặt ngay", on_hand=0, order_by_date=today), stock(days_of_cover=200), stock(inventory_age_days=9)]
+    found = insights.attention(total(100, 40, 1e6, 30), calm, sales(5, 5, 90, 5, 5, 5), 30, items, None, today)
+    assert [i["level"] for i in found] == ["bad", "warn", "warn", "warn", "info"]
+    assert "Nồi chiên, nên đặt trước 13/12" in found[0]["detail"] and "đã hết hàng" in found[0]["detail"]
+    # Chưa có kỳ trước thì không được nói tỷ lệ hủy tăng.
+    alone = insights.attention(total(100, 40, 1e6, 30), total(), sales(40), 30, [], later, today)
+    assert alone == []
+
+
+def test_movers_rank_by_money_and_merge_adds_both_periods():
+    items = [{"sku": s, "nhom": g, "revenue": r, "before": b} for s, g, r, b in (("A", "x", 10.0, 4.0), ("B", "x", 1.0, 9.0), ("C", "y", 3.0, 3.0))]
+    found = reporting.movers(items)
+    assert [i["sku"] for i in found["up"]] == ["A"] and [i["sku"] for i in found["down"]] == ["B"]
+    assert reporting.merge(items, "nhom") == [{"label": "x", "revenue": 11.0, "before": 13.0}, {"label": "y", "revenue": 3.0, "before": 3.0}]
+
+
+def test_every_tool_on_the_flow_page_has_a_local_logo():
+    """Cổng chạy không cần Internet nên logo phải nằm sẵn trong dự án, không trỏ ra ngoài."""
+    page = (web.STATIC / "js" / "page-flow.js").read_text(encoding="utf-8")
+    block = page[page.index("const TOOLS"):page.index("const logo")]
+    files = re.findall(r"\['([a-z]+)', '", block)
+    assert len(files) == 8
+    for name in files:
+        assert "<svg" in (web.STATIC / "logo" / f"{name}.svg").read_text(encoding="utf-8"), name
+
+
+def test_service_status_survives_a_broken_badge_source(client, monkeypatch):
+    def broken():
+        raise RuntimeError("mất kết nối")
+    monkeypatch.setattr(monitoring, "services", lambda: [])
+    monkeypatch.setattr(reporting, "skus_to_order", broken)
+    monkeypatch.setattr(monitoring, "firing", lambda: 2)
+    answer = client.get("/api/services")
+    assert answer.status_code == 200 and answer.json()["badges"] == {"nghiep-vu": None, "giam-sat": 2}
 
 
 # ───────── Sản phẩm và dashboard ─────────

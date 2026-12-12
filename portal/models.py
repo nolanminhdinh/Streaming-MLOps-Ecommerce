@@ -116,17 +116,29 @@ def versions() -> list[dict]:
 def overview() -> dict:
     """Mô hình đang phục vụ, sẵn sàng hay chưa, và sai số đo được sau triển khai."""
     from portal import reporting
+    # Mỗi ngày lấy mô hình chấm được nhiều SKU nhất; kèm cả phiên bản trước để thấy sai số qua các lần đổi mô hình.
     live = reporting.rows("""
-        SELECT d.full_date AS day, COUNT(*) AS scored, SUM(f.absolute_error)::FLOAT AS abs_error,
-               SUM(f.actual_quantity)::FLOAT AS actual, SUM(f.predicted_quantity)::FLOAT AS predicted, MIN(m.version_label) AS model
-        FROM mart.fact_demand_forecast f JOIN mart.dim_date d ON d.date_key = f.target_date_key
-        JOIN mart.dim_model m USING (model_key)
-        WHERE f.actual_complete AND f.horizon_days = 1 AND m.is_serving
-        GROUP BY 1 ORDER BY 1 DESC LIMIT 30""")
+        SELECT * FROM (
+            SELECT DISTINCT ON (d.full_date) d.full_date AS day, COUNT(*) AS scored, SUM(f.absolute_error)::FLOAT AS abs_error,
+                   SUM(f.actual_quantity)::FLOAT AS actual, SUM(f.predicted_quantity)::FLOAT AS predicted,
+                   m.model_version AS version, m.model_name AS algorithm, m.is_serving AS serving
+            FROM mart.fact_demand_forecast f JOIN mart.dim_date d ON d.date_key = f.target_date_key
+            JOIN mart.dim_model m USING (model_key)
+            WHERE f.actual_complete AND f.horizon_days = 1
+            GROUP BY d.full_date, m.model_version, m.model_name, m.is_serving ORDER BY d.full_date DESC, COUNT(*) DESC) x
+        ORDER BY day DESC LIMIT 30""")
+    today = reporting.business_today()
+    sold = reporting.rows("""SELECT d.full_date AS day, SUM(f.net_quantity) AS units FROM mart.fact_sales_line f
+        JOIN mart.dim_date d ON d.date_key = f.order_date_key
+        WHERE d.is_data_confirmed AND d.full_date BETWEEN :today - 45 AND :today - 1 GROUP BY 1 ORDER BY 1""", today=today)
+    ahead = reporting.rows("""SELECT d.full_date AS day, SUM(f.predicted_quantity)::FLOAT AS units, COUNT(*) AS skus
+        FROM mart.fact_demand_forecast f JOIN mart.dim_date d ON d.date_key = f.target_date_key JOIN mart.dim_model m USING (model_key)
+        WHERE m.is_serving AND f.is_latest_for_target AND d.full_date >= :today GROUP BY 1 ORDER BY 1""", today=today)
     snapshot = reporting.one("""SELECT model_version, algorithm, snapshot_at_vn, forecast_from, forecast_to, history_end,
         skus_requested, skus_model, skus_heuristic, skus_failed, cv_wape::FLOAT AS cv_wape, cv_bias::FLOAT AS cv_bias FROM bi.model_status""")
     return {"manifest": read_json(MANIFEST, {}), "metadata": serving("/model/metadata")["data"], "ready": serving("/ready"),
             "training": read_json(DATA / "training_status.json", {}), "batch": snapshot, "drift": drift_summary(),
+            "demand": {"sold": sold, "ahead": ahead},
             "live_error": [{**r, "wape": 100 * r["abs_error"] / r["actual"] if r["actual"] else None} for r in reversed(live)]}
 
 

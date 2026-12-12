@@ -1,67 +1,129 @@
-import { api, card, day, empty, fill, h, money, num, pct, productHref, segmented, stamp, stat } from './core.js';
-import { bars, columns, split } from './charts.js';
-import { PERIODS, PLATFORMS, SERIES, change, fillDays, scopeQuery, view, weekly } from './period.js';
+import { api, card, day, empty, fill, h, money, num, pct, productHref, segmented, skeleton, stamp, ticker } from './core.js';
+import { bars, bridge, columns, diverging, heatmap, split } from './charts.js';
+import { SERIES, change, readScope, scopeBar, scopeQuery, timeline, view } from './period.js';
 
 // Các bước của vòng đời đơn là thứ tự, nên dùng một màu đậm dần; hủy và hoàn trả tách bằng xám.
 const STAGE = { 'Chờ thanh toán': '#84b9f3', 'Đang xử lý': '#519ced', 'Đang giao': '#257de0', 'Đã giao': '#1b64be', 'Hoàn tất': '#0e3d7e', 'Hủy': '#8a91a5', 'Hoàn trả': '#b9bfce' };
 const STOCK = [
-  { key: 'CRITICAL', name: 'Nguy cấp', color: 'var(--bad-mark)' }, { key: 'REORDER', name: 'Cần đặt', color: 'var(--warn-mark)', ink: '#191919' },
+  { key: 'CRITICAL', name: 'Dưới tồn an toàn', color: 'var(--bad-mark)' }, { key: 'REORDER', name: 'Dưới điểm đặt hàng', color: 'var(--warn-mark)', ink: '#191919' },
   { key: 'OK', name: 'Ổn định', color: '#0a7d1c' }, { key: 'NO_DEMAND_DATA', name: 'Thiếu dữ liệu nhu cầu', color: '#8a91a5' }];
 
 const short = (v) => (v >= 1e9 ? `${(v / 1e9).toLocaleString('vi-VN')} tỷ` : v >= 1e6 ? `${(v / 1e6).toLocaleString('vi-VN')} tr` : num(v));
+const kept = (t) => t.orders - t.cancelled;
+// Chỉ số cộng được thì chồng theo sàn; tỷ lệ và trung bình không cộng được nên vẽ một cột chung.
+const METRICS = [
+  { key: 'revenue', name: 'Doanh thu', of: (t) => t.revenue, format: money, axis: short, sums: true, note: 'Số tiền người mua trả, không tính đơn hủy' },
+  { key: 'orders', name: 'Số đơn', of: (t) => t.orders, format: num, sums: true, note: 'Gồm cả đơn hủy' },
+  { key: 'units', name: 'Sản phẩm bán ra', of: (t) => Number(t.units), format: num, sums: true, note: 'Không tính đơn hủy' },
+  { key: 'value', name: 'Giá trị mỗi đơn', of: (t) => (kept(t) ? t.revenue / kept(t) : null), format: money, axis: short, note: 'Doanh thu chia cho số đơn không hủy' },
+  { key: 'cancel', name: 'Tỷ lệ hủy', of: (t) => (t.orders ? (100 * t.cancelled) / t.orders : null), format: pct, axis: (v) => num(v) + '%', invert: true, note: 'Đơn hủy chia cho tổng số đơn' }];
+const chosen = { metric: 'revenue', goods: 'products', places: 'places' };
+const LEVEL = { bad: ['!', 'Cần xử lý ngay'], warn: ['!', 'Cần chú ý'], info: ['i', 'Thông tin'] };
 
-export default async function render(root, signal) {
-  const body = h('div', {});
-  const note = h('p', {});
-  const load = async () => {
-    body.classList.add('loading');
-    const data = await api('/api/overview?' + scopeQuery());
-    if (signal.aborted) return;
-    body.classList.remove('loading');
-    draw(data);
+const shift = (r) => (r.before > 0 ? change(r.revenue, r.before, { short: true }) : 'mới');
+
+export default async function render(root, signal, sub, detail, query) {
+  readScope(query);
+  const body = h('div', {}, skeleton()), note = h('p', {});
+  let turn = 0, seen = null;
+  const load = async (quiet) => {
+    const mine = ++turn;
+    if (!quiet) body.classList.add('loading');
+    try {
+      const data = await api('/api/overview?' + scopeQuery());
+      if (signal.aborted || mine !== turn) return;
+      const mark = JSON.stringify([data.current, data.attention, view]);
+      if (!quiet || mark !== seen) draw(data);
+      seen = mark;
+    } finally { if (mine === turn) body.classList.remove('loading'); }
   };
-  fill(root, h('div', { class: 'head' }, h('div', {}, h('h1', {}, 'Tình hình bán hàng'), note),
-    h('div', { class: 'row' }, segmented('Kỳ báo cáo', PERIODS, view.days, (v) => { view.days = v; load(); }), segmented('Sàn', PLATFORMS, view.platform, (v) => { view.platform = v; load(); }))), body);
+  fill(root, h('div', { class: 'head' }, h('div', {}, h('h1', {}, 'Tình hình bán hàng'), note), scopeBar(() => load())), body);
 
   function draw(data) {
     if (data.empty) {
       note.textContent = '';
       return fill(body, empty('Kho chưa có đơn hàng', 'Nạp một tệp đơn hàng hoặc phát đơn mô phỏng để bắt đầu.', h('a', { class: 'btn main', href: '#/nap-du-lieu' }, 'Nạp dữ liệu')));
     }
-    const { current: c, previous: p, period, freshness: f, inventory } = data;
-    note.textContent = `Từ ${day(period.start, true)} đến ${day(period.end, true)}, ngày có đơn gần nhất. Kỳ trước: ${day(period.prev_start)} đến ${day(period.prev_end)}.`;
-    const kept = c.orders - c.cancelled, keptBefore = p.orders - p.cancelled;
-    const rate = c.orders ? (100 * c.cancelled) / c.orders : 0, rateBefore = p.orders ? (100 * p.cancelled) / p.orders : 0;
-    const days = fillDays(data, 'revenue'), series = SERIES.filter((s) => !view.platform || s.key === view.platform);
-    const group = view.days > 100;
-    const hours = new Map(data.hours.map((r) => [r.hour, r.orders]));
-    const stock = STOCK.map((s) => ({ ...s, value: inventory.by_status[s.key]?.skus ?? 0 }));
-    const needed = (inventory.by_status.CRITICAL?.skus ?? 0) + (inventory.by_status.REORDER?.skus ?? 0);
-    const other = data.status.filter((s) => !(s.label in STAGE));
-
-    fill(body,
-      h('div', { class: 'grid lead' },
-        card(group ? 'Doanh thu theo tuần' : 'Doanh thu theo ngày', 'Số tiền người mua trả, không tính đơn hủy',
-          columns(group ? weekly(days) : days, series, { height: 335, format: money, axis: short, label: 'Doanh thu theo thời gian và sàn',
-            extra: (d) => [{ value: num(d.orders), name: 'đơn' }, ...(group ? [] : [{ value: d.confirmed ? 'Đã xác nhận' : 'Chưa xác nhận', name: 'đủ dữ liệu' }])] })),
-        card('Doanh thu trong kỳ', null,
-          h('div', {}, h('div', { class: 'hero-num' }, money(c.revenue)), h('p', { class: 'delta' }, change(c.revenue, p.revenue))),
-          h('div', { class: 'side-stats', style: { marginTop: '16px' } },
-            stat('Số đơn', num(c.orders), change(c.orders, p.orders)),
-            stat('Giá trị mỗi đơn không hủy', money(kept ? c.revenue / kept : null), change(kept ? c.revenue / kept : 0, keptBefore ? p.revenue / keptBefore : 0)),
-            stat('Tỷ lệ hủy', pct(rate), p.orders ? change(rate, rateBefore, { invert: true, points: true }) : 'Kỳ trước không có số liệu')))),
+    const { period, freshness: f } = data;
+    note.textContent = `Từ ${day(period.start, true)} đến ${day(period.end, true)}, ngày có đơn gần nhất. ${data.previous.orders ? `So với ${day(period.prev_start)} đến ${day(period.prev_end)}.` : 'Chưa có kỳ trước để so sánh.'}`;
+    fill(body, figures(data),
+      // Không có kỳ trước thì hai mục so sánh này không có gì để nói.
+      data.previous.orders > 0 && h('div', { class: 'grid g2' }, why(data), moved(data)),
       h('div', { class: 'grid g2' },
-        card('Sản phẩm bán chạy', 'Theo doanh thu, bấm để xem chi tiết', data.products.length ? bars(data.products, { value: (r) => r.revenue, name: (r) => r.name || r.sku, format: money, title: (r) => `${r.name} (${r.sku}): ${num(r.units)} sản phẩm`, link: (r) => productHref(r.sku) }) : h('p', { class: 'muted' }, 'Không có đơn trong kỳ.')),
-        card('Tỉnh, thành mua nhiều', 'Theo doanh thu', data.regions.length ? bars(data.regions, { value: (r) => r.revenue, name: (r) => r.label, format: money, title: (r) => `${r.label}: ${num(r.orders)} đơn` }) : h('p', { class: 'muted' }, 'Không có đơn trong kỳ.'))),
-      h('div', { class: 'grid g2' },
-        card('Giờ đặt hàng', 'Số đơn theo giờ Việt Nam', columns([...Array(24).keys()].map((hour) => ({ label: `${hour}h`, title: `${hour} giờ đến ${hour + 1} giờ`, values: { n: hours.get(hour) ?? 0 } })), [{ key: 'n', name: 'đơn', color: 'var(--single)' }], { height: 190, format: num, every: 3, label: 'Số đơn theo giờ' })),
-        h('div', { class: 'card stack' },
-          h('h2', {}, 'Đơn đang ở đâu'),
-          split([...data.status.filter((s) => s.label in STAGE).map((s) => ({ name: s.label, value: s.orders, color: STAGE[s.label], ink: ['Chờ thanh toán', 'Hoàn trả'].includes(s.label) ? '#191919' : '#fff' })), ...other.map((s) => ({ name: s.label, value: s.orders, color: '#d5d9e4', ink: '#191919' }))], num),
-          h('h2', { style: { marginTop: '22px' } }, 'Sức khỏe tồn kho'),
-          inventory.evaluated_on ? split(stock, (v) => `${num(v)} SKU`) : h('p', { class: 'muted' }, 'Chưa có lần đánh giá tồn kho nào.'),
-          needed > 0 && h('p', {}, h('a', { href: '#/nghiep-vu' }, `Xem ${num(needed)} SKU cần đặt hàng`), h('span', { class: 'muted' }, ` · đánh giá ngày ${day(inventory.evaluated_on, true)}`)))),
+        ranking(data, 'goods', [['products', 'Sản phẩm'], ['categories', 'Ngành hàng']], 'Bán được gì'),
+        ranking(data, 'places', [['places', 'Tỉnh, thành'], ['regions', 'Miền']], 'Bán cho ai')),
+      h('div', { class: 'grid g2' }, card('Khách đặt hàng lúc nào', 'Tổng số đơn trong kỳ, giờ Việt Nam', heatmap(data.heat, num, 'đơn')), progress(data)),
       h('p', { class: 'muted small' }, `Kho có ${num(f.order_lines)} dòng hàng. Đơn mới nhất vào kho ${stamp(f.last_order_loaded_at)}. Data mart làm mới ${stamp(f.mart_refreshed_at)}. Ngày gần nhất đã xác nhận đủ dữ liệu: ${day(f.last_confirmed_day, true)}. Cùng nguồn số liệu với báo cáo Power BI.`));
   }
+
+  // Dải chỉ số vừa là số tổng, vừa là nút chọn biểu đồ bên dưới.
+  function figures(data) {
+    const { current: c, previous: p } = data, steps = timeline(data), weekly = data.period.days > 100;
+    const picks = h('div', { class: 'strip picks', role: 'group', 'aria-label': 'Chọn chỉ số để xem theo thời gian' }), chart = h('div', { class: 'fill' });
+    const show = () => {
+      const m = METRICS.find((x) => x.key === chosen.metric);
+      fill(picks, METRICS.map((x) => h('button', { type: 'button', class: 'stat', 'aria-pressed': String(x === m), onclick: () => { chosen.metric = x.key; show(); [...picks.children][METRICS.indexOf(x)].focus(); } },
+        h('span', { class: 'label' }, x.name), h('span', { class: 'value' }, x.format(x.of(c))),
+        h('span', { class: 'delta' }, p.orders ? change(x.of(c) ?? 0, x.of(p) ?? 0, { invert: x.invert, points: x.key === 'cancel' }) : 'Kỳ trước không có số liệu'))));
+      const one = [{ key: 'all', name: m.name, color: 'var(--single)' }], series = m.sums ? SERIES.filter((s) => !view.platform || s.key === view.platform) : one;
+      const points = steps.map((d) => ({ ...d, values: m.sums ? { shopee: m.of(d.parts.shopee), tiktok: m.of(d.parts.tiktok) } : { all: m.of(d.total) ?? 0 } }));
+      fill(chart, card(`${m.name} theo ${weekly ? 'tuần' : 'ngày'}`, m.note, columns(points, series, { height: 392, format: m.format, axis: m.axis ?? m.format, label: `${m.name} theo thời gian`,
+        ghost: p.orders ? (d) => (d.before.orders ? m.of(d.before) : null) : undefined, ghostName: (d) => d.beforeName,
+        extra: (d) => [m.key !== 'orders' && { value: num(d.total.orders), name: 'đơn' }, d.confirmed !== null && { value: d.confirmed ? 'Đã xác nhận' : 'Chưa xác nhận', name: 'đủ dữ liệu' }].filter(Boolean) })));
+    };
+    show();
+    return h('div', {}, picks, h('div', { class: 'grid lead' }, chart, notices(data.attention)));
+  }
+
+  const notices = (items) => card('Cần chú ý', null, items.length ? h('ul', { class: 'notices' }, items.map((i) => h('li', { class: i.level },
+    h('i', { 'aria-hidden': 'true' }, LEVEL[i.level][0]), h('div', {}, h('b', {}, h('span', { class: 'sr' }, LEVEL[i.level][1] + ': '), i.title), h('p', {}, i.detail, i.link && [' ', h('a', { href: i.link }, i.label)])))))
+    : empty('Không có việc nào cần xử lý', 'Tồn kho, tỷ lệ hủy và dự báo đều bình thường.'));
+
+  function why({ current: c, previous: p, drivers }) {
+    if (!drivers) return card('Vì sao doanh thu thay đổi', null, h('p', { class: 'muted' }, 'Kỳ trước không có doanh thu để so sánh.'));
+    const TEXT = {
+      orders: [['Nhiều đơn hơn', 'Ít đơn hơn'], (d) => `${num(d.before)} → ${num(d.now)} đơn`],
+      kept: [['Ít đơn bị hủy hơn', 'Nhiều đơn bị hủy hơn'], (d) => `hủy ${pct(100 - 100 * d.before)} → ${pct(100 - 100 * d.now)}`],
+      value: [['Mỗi đơn giá trị cao hơn', 'Mỗi đơn giá trị thấp hơn'], (d) => `${money(d.before)} → ${money(d.now)}`] };
+    let at = p.revenue;
+    const steps = drivers.map((d) => {
+      const [[up, down], describe] = TEXT[d.key], from = at;
+      at += d.effect;
+      return { name: d.effect >= 0 ? up : down, note: describe(d), from, to: at, text: `${d.effect >= 0 ? '+' : '−'}${money(Math.abs(d.effect))}`, tone: d.effect >= 0 ? 'up' : 'down' };
+    });
+    const diff = c.revenue - p.revenue;
+    return card(`Vì sao doanh thu ${diff >= 0 ? 'tăng' : 'giảm'} ${money(Math.abs(diff))}`, 'Tách theo ba yếu tố, so với kỳ trước',
+      bridge([{ name: 'Kỳ trước', from: 0, to: p.revenue, text: money(p.revenue) }, ...steps, { name: 'Kỳ này', from: 0, to: c.revenue, text: money(c.revenue) }]));
+  }
+
+  function moved({ movers }) {
+    const rows = [...movers.up, ...movers.down.slice().reverse()];
+    return card('Sản phẩm tăng, giảm mạnh nhất', 'Doanh thu so với kỳ trước', rows.length
+      ? diverging(rows.map((r) => ({ name: r.name || r.sku, value: r.change, href: productHref(r.sku), title: `${r.sku}: ${money(r.before)} → ${money(r.revenue)}` })), money)
+      : h('p', { class: 'muted' }, 'Không có sản phẩm nào thay đổi.'));
+  }
+
+  function ranking(data, slot, options, title) {
+    const list = h('div', {});
+    const show = () => {
+      const rows = data[chosen[slot]];
+      fill(list, rows.length ? bars(rows, { value: (r) => r.revenue, name: (r) => r.name ?? r.label ?? r.sku, format: money, side: data.previous.orders ? shift : undefined, link: chosen[slot] === 'products' ? (r) => productHref(r.sku) : chosen[slot] === 'categories' ? (r) => `#/san-pham?nganh=${encodeURIComponent(r.label)}` : undefined,
+        title: (r) => (r.sku ? `${r.sku}: ${num(r.units)} sản phẩm` : `${r.label}: kỳ trước ${money(r.before)}`) }) : h('p', { class: 'muted' }, 'Không có đơn trong kỳ.'));
+    };
+    show();
+    return card(title, segmented(title, options, chosen[slot], (v) => { chosen[slot] = v; show(); }), list);
+  }
+
+  function progress({ status, inventory }) {
+    const stock = STOCK.map((s) => ({ ...s, value: inventory.by_status[s.key]?.skus ?? 0 }));
+    const parts = status.map((s) => ({ name: s.label, value: s.orders, color: STAGE[s.label] ?? '#d5d9e4', ink: !STAGE[s.label] || ['Chờ thanh toán', 'Hoàn trả'].includes(s.label) ? '#191919' : '#fff' }));
+    return h('div', { class: 'card stack' }, h('h2', {}, 'Đơn đang ở bước nào'), split(parts, num),
+      h('h2', { style: { marginTop: '24px' } }, 'Tình trạng tồn kho'),
+      inventory.evaluated_on ? split(stock, (v) => `${num(v)} SKU`) : h('p', { class: 'muted' }, 'Chưa có lần đánh giá tồn kho nào.'),
+      inventory.evaluated_on && h('p', { class: 'small muted' }, `Đánh giá ngày ${day(inventory.evaluated_on, true)}. `, h('a', { href: '#/nghiep-vu' }, 'Xem đề xuất đặt hàng')));
+  }
+
   await load();
+  // Đơn mới vào kho thì số tự đổi; không vẽ lại khi người xem đang rê chuột hoặc đang dùng bàn phím trong trang.
+  ticker(signal, () => (body.matches(':hover, :focus-within') ? null : load(true)), 30000);
 }

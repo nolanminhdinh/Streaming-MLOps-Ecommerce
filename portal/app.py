@@ -134,29 +134,62 @@ def product_detail(sku: str = Query(min_length=1, max_length=200), days: int = 3
     return answer(reporting.product(sku, days, platform or None))
 
 
+@app.get("/api/catalog")
+def product_catalog(days: int = 30, platform: str | None = None):
+    return answer(reporting.catalog(days, platform or None))
+
+
+def badge(read) -> int | None:
+    """Con số cạnh tên trang ở menu. Nguồn hỏng thì bỏ trống, không kéo theo cả ô trạng thái dịch vụ."""
+    try:
+        return read()
+    except Exception as exc:
+        LOG.warning("Không đọc được số nhắc việc: %s", type(exc).__name__)
+        return None
+
+
 @app.get("/api/services")
 def services():
-    return answer({"services": monitoring.services(), "checked_at": time.time()})
+    return answer({"services": monitoring.services(), "checked_at": time.time(), "badges": {
+        "nghiep-vu": badge(reporting.skus_to_order), "giam-sat": badge(monitoring.firing)}})
 
 
 @app.get("/api/business")
 def business():
-    return answer({**reporting.replenishment(), "mart": reporting.mart_history(), "freshness": reporting.freshness()})
+    return answer({**reporting.replenishment(), "mart": reporting.mart_history(), "freshness": reporting.freshness(), "trend": reporting.replenishment_trend()})
+
+
+def chosen_quantities(chon: list[str], known: set[str]) -> dict[str, int]:
+    """Đọc “SKU:số lượng” do người quản lý chọn; SKU có thể chứa dấu hai chấm nên tách từ bên phải."""
+    if len(chon) > 300:
+        raise ValueError("Một phiếu tối đa 300 sản phẩm.")
+    picked = {}
+    for item in chon:
+        sku, _, quantity = item.rpartition(":")
+        if sku not in known:
+            raise ValueError(f"Không có sản phẩm mang mã {sku or item} trong lần đánh giá này.")
+        if not (quantity.isascii() and quantity.isdigit()) or not 1 <= int(quantity) <= 1_000_000:
+            raise ValueError(f"Số lượng đặt của {sku} phải là số nguyên từ 1 đến 1.000.000.")
+        picked[sku] = int(quantity)
+    return picked
 
 
 @app.get("/api/business/order.csv")
-def purchase_order():
-    """Phiếu đặt hàng từ đề xuất của ngày đánh giá gần nhất; chỉ gồm SKU cần đặt."""
+def purchase_order(chon: list[str] = Query(default=[])):
+    """Phiếu đặt hàng của ngày đánh giá gần nhất: các SKU người quản lý chọn, hoặc mọi SKU cần đặt nếu không chọn."""
     data = reporting.replenishment()
+    picked = chosen_quantities(chon, {i["sku"] for i in data["items"]})
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["SKU", "Sản phẩm", "Nhóm ABC", "Tồn hiện có", "Điểm đặt hàng", "Số lượng đề xuất", "Mức khẩn",
+    writer.writerow(["SKU", "Sản phẩm", "Nhóm ABC", "Tồn hiện có", "Điểm đặt hàng", "Số lượng đề xuất", "Số lượng đặt", "Mức khẩn",
                      "Đặt trước ngày", "Giá trị theo giá bán (VND)", "Lý do"])
     for item in data["items"]:
-        if item["recommended_order_qty"] <= 0:
+        advised = round(item["recommended_order_qty"] or 0)
+        quantity = picked.get(item["sku"], 0) if picked else advised
+        if quantity <= 0:
             continue
         row = [item["sku"], item["product_name"], item["abc_class"], item["on_hand"], round(item["reorder_point"] or 0),
-               round(item["recommended_order_qty"]), item["urgency"], item["order_by_date"], round(item["order_value"] or 0), item["reason"]]
+               advised, quantity, item["urgency"], item["order_by_date"], round(quantity * (item["price"] or 0)), item["reason"]]
         # Dấu ' chặn Excel hiểu ô bắt đầu bằng =, +, -, @ là công thức (tên sản phẩm đến từ nguồn ngoài).
         writer.writerow(["'" + c if isinstance(c, str) and c[:1] in "=+-@" else c for c in row])
     name = f"de-xuat-dat-hang-{data['evaluated_on'] or 'chua-co'}.csv"

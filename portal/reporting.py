@@ -8,6 +8,8 @@ from functools import lru_cache
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
+from portal import insights
+
 PLATFORMS = {"shopee", "tiktok"}
 PERIODS = {7, 30, 90, 365}
 
@@ -83,39 +85,73 @@ def overview(days: int = 30, platform: str | None = None) -> dict:
     previous = one(totals_sql, start=prev_start, end=prev_end, **scope)
     period = {"start": start, "end": end, **scope}
     daily = rows(f"""
-        SELECT d.full_date AS day, p.platform_code AS platform, SUM(f.net_amount)::FLOAT AS revenue, COUNT(*) AS orders
+        SELECT d.full_date AS day, p.platform_code AS platform, SUM(f.net_amount)::FLOAT AS revenue, COUNT(*) AS orders,
+               COUNT(*) FILTER (WHERE f.is_cancelled) AS cancelled, SUM(f.net_units) AS units
         FROM mart.fact_sales_order f JOIN mart.dim_date d ON d.date_key = f.order_date_key
         JOIN mart.dim_platform p USING (platform_key)
-        WHERE d.full_date BETWEEN :start AND :end AND {_PLATFORM_FILTER}
-        GROUP BY 1, 2 ORDER BY 1, 2""", **period)
+        WHERE d.full_date BETWEEN :prev_start AND :end AND {_PLATFORM_FILTER}
+        GROUP BY 1, 2 ORDER BY 1, 2""", **period, prev_start=prev_start)
     status = rows(f"""
         SELECT s.status_group AS label, MIN(s.funnel_order) AS sort, COUNT(*) AS orders
         FROM mart.fact_sales_order f JOIN mart.dim_date d ON d.date_key = f.order_date_key
         JOIN mart.dim_platform p USING (platform_key) JOIN mart.dim_order_status s USING (status_key)
         WHERE d.full_date BETWEEN :start AND :end AND {_PLATFORM_FILTER}
         GROUP BY 1 ORDER BY 2""", **period)
-    hours = rows(f"""
-        SELECT f.order_hour AS hour, COUNT(*) AS orders
+    heat = rows(f"""
+        SELECT d.iso_day_of_week AS weekday, f.order_hour AS hour, COUNT(*) AS orders
         FROM mart.fact_sales_order f JOIN mart.dim_date d ON d.date_key = f.order_date_key
         JOIN mart.dim_platform p USING (platform_key)
         WHERE d.full_date BETWEEN :start AND :end AND {_PLATFORM_FILTER}
-        GROUP BY 1 ORDER BY 1""", **period)
-    products = rows(f"""
-        SELECT pr.sku, pr.product_name AS name, SUM(f.net_amount)::FLOAT AS revenue, SUM(f.net_quantity) AS units
+        GROUP BY 1, 2 ORDER BY 1, 2""", **period)
+    both = {**period, "prev_start": prev_start}
+    compared = """SUM(f.net_amount) FILTER (WHERE d.full_date >= :start)::FLOAT AS revenue,
+               SUM(f.net_amount) FILTER (WHERE d.full_date < :start)::FLOAT AS before"""
+    sold = rows(f"""
+        SELECT pr.sku, pr.product_name AS name, pr.category, COALESCE(SUM(f.net_quantity) FILTER (WHERE d.full_date >= :start), 0) AS units, {compared}
         FROM mart.fact_sales_line f JOIN mart.dim_date d ON d.date_key = f.order_date_key
         JOIN mart.dim_platform p USING (platform_key) JOIN mart.dim_product pr USING (product_key)
-        WHERE d.full_date BETWEEN :start AND :end AND {_PLATFORM_FILTER}
-        GROUP BY 1, 2 ORDER BY 3 DESC LIMIT 8""", **period)
-    regions = rows(f"""
-        SELECT g.state AS label, COUNT(*) AS orders, SUM(f.net_amount)::FLOAT AS revenue
+        WHERE d.full_date BETWEEN :prev_start AND :end AND {_PLATFORM_FILTER}
+        GROUP BY 1, 2, 3""", **both)
+    places = rows(f"""
+        SELECT g.state AS label, g.region, COUNT(*) FILTER (WHERE d.full_date >= :start) AS orders, {compared}
         FROM mart.fact_sales_order f JOIN mart.dim_date d ON d.date_key = f.order_date_key
         JOIN mart.dim_platform p USING (platform_key) JOIN mart.dim_geography g USING (geo_key)
-        WHERE d.full_date BETWEEN :start AND :end AND {_PLATFORM_FILTER}
-        GROUP BY 1 ORDER BY 3 DESC LIMIT 8""", **period)
+        WHERE d.full_date BETWEEN :prev_start AND :end AND {_PLATFORM_FILTER}
+        GROUP BY 1, 2""", **both)
+    for item in sold + places:
+        item["revenue"], item["before"] = item["revenue"] or 0.0, item["before"] or 0.0
+    inventory, stock = inventory_summary(), replenishment()["items"]
+    now = [r for r in daily if r["day"] >= start]
+    until = one("""SELECT MAX(d.full_date) AS day FROM mart.fact_demand_forecast f JOIN mart.dim_date d ON d.date_key = f.target_date_key
+                   JOIN mart.dim_model m USING (model_key) WHERE m.is_serving""").get("day")
     return {"empty": False, "period": {"start": start, "end": end, "prev_start": prev_start, "prev_end": prev_end, "days": days},
-            "current": current, "previous": previous, "daily": daily,
-            "confirmed_days": confirmed_days(start, end), "status": status, "hours": hours,
-            "products": products, "regions": regions, "inventory": inventory_summary(), "freshness": freshness()}
+            "current": current, "previous": previous, "daily": now, "daily_before": [r for r in daily if r["day"] < start],
+            "confirmed_days": confirmed_days(start, end), "status": status, "heat": heat,
+            "drivers": insights.drivers(current, previous),
+            "attention": insights.attention(current, previous, now, days, stock, until, business_today()),
+            "products": top(sold), "movers": movers(sold), "categories": top(merge(sold, "category")),
+            "places": top([p for p in places]), "regions": top(merge(places, "region")),
+            "inventory": inventory, "freshness": freshness()}
+
+
+def top(items: list[dict], limit: int = 8) -> list[dict]:
+    return sorted((i for i in items if i["revenue"] > 0), key=lambda i: -i["revenue"])[:limit]
+
+
+def movers(items: list[dict], limit: int = 5) -> dict:
+    """Sản phẩm làm doanh thu tăng và giảm nhiều nhất so với kỳ trước, tính bằng tiền chứ không bằng phần trăm."""
+    ranked = sorted(({**i, "change": i["revenue"] - i["before"]} for i in items), key=lambda i: i["change"])
+    return {"up": [i for i in reversed(ranked) if i["change"] > 0][:limit], "down": [i for i in ranked if i["change"] < 0][:limit]}
+
+
+def merge(items: list[dict], key: str) -> list[dict]:
+    """Cộng doanh thu hai kỳ theo một thuộc tính của sản phẩm hoặc địa phương."""
+    found: dict = {}
+    for item in items:
+        total = found.setdefault(item[key], {"label": item[key], "revenue": 0.0, "before": 0.0})
+        total["revenue"] += item["revenue"]
+        total["before"] += item["before"]
+    return list(found.values())
 
 
 def inventory_summary() -> dict:
@@ -144,7 +180,7 @@ def replenishment() -> dict:
                r.reorder_point::FLOAT, r.order_up_to::FLOAT, r.recommended_order_qty::FLOAT, r.lead_time_days,
                r.service_level::FLOAT, r.days_of_cover::FLOAT, r.action_status, r.urgency, r.demand_source,
                r.projected_stockout_date, r.order_by_date, r.order_value_at_selling_price::FLOAT AS order_value,
-               r.reason, r.inventory_age_days, d.full_date AS evaluated_on, m.version_label AS model
+               r.reason, r.inventory_age_days, p.reference_selling_price::FLOAT AS price, d.full_date AS evaluated_on, m.version_label AS model
         FROM mart.fact_replenishment_daily r
         JOIN mart.dim_product p USING (product_key) JOIN mart.dim_date d ON d.date_key = r.evaluation_date_key
         JOIN mart.dim_model m USING (model_key)
@@ -152,6 +188,64 @@ def replenishment() -> dict:
         ORDER BY CASE r.urgency WHEN 'Đặt ngay' THEN 0 WHEN 'Đặt trong tuần' THEN 1 WHEN 'Chưa cần đặt' THEN 2 ELSE 3 END,
                  r.recommended_order_qty DESC, p.sku""")
     return {"items": items, "evaluated_on": items[0]["evaluated_on"] if items else None}
+
+
+def skus_to_order() -> int:
+    return one("""SELECT COUNT(*) AS skus FROM mart.fact_replenishment_daily WHERE recommended_order_qty > 0
+                  AND evaluation_date_key = (SELECT MAX(evaluation_date_key) FROM mart.fact_replenishment_daily)""")["skus"]
+
+
+def replenishment_trend(limit: int = 14) -> list[dict]:
+    """Số SKU theo mức khẩn ở các lần đánh giá gần nhất; mỗi ngày một lần, data mart giữ nguyên lịch sử."""
+    return rows("""
+        SELECT d.full_date AS day, r.urgency, COUNT(*) AS skus, SUM(r.recommended_order_qty)::FLOAT AS qty
+        FROM mart.fact_replenishment_daily r JOIN mart.dim_date d ON d.date_key = r.evaluation_date_key
+        WHERE r.evaluation_date_key IN (SELECT DISTINCT evaluation_date_key FROM mart.fact_replenishment_daily
+                                        ORDER BY evaluation_date_key DESC LIMIT :limit)
+        GROUP BY 1, 2 ORDER BY 1, 2""", limit=limit)
+
+
+def catalog(days: int = 30, platform: str | None = None) -> dict:
+    """Mọi sản phẩm với doanh thu hai kỳ, nhịp bán, tồn kho và dự báo, để so sánh cạnh nhau."""
+    check_scope(days, platform)
+    last = last_order_day() or business_today()
+    start, end, prev_start, prev_end = window(days, last)
+    step = 1 if days <= 30 else 7
+    sales = rows(f"""
+        SELECT f.product_key AS key, (d.full_date - :start) / :step AS bucket, d.full_date < :start AS earlier,
+               SUM(f.net_quantity) AS units, SUM(f.net_amount)::FLOAT AS revenue,
+               COUNT(DISTINCT (f.platform_key, f.order_id)) AS orders,
+               COUNT(DISTINCT (f.platform_key, f.order_id)) FILTER (WHERE f.is_cancelled) AS cancelled
+        FROM mart.fact_sales_line f JOIN mart.dim_date d ON d.date_key = f.order_date_key JOIN mart.dim_platform p USING (platform_key)
+        WHERE d.full_date BETWEEN :prev_start AND :end AND {_PLATFORM_FILTER}
+        GROUP BY 1, 2, 3""", start=start, end=end, prev_start=prev_start, step=step, platform=platform)
+    ahead = {r["key"]: r["units"] for r in rows("""
+        SELECT f.product_key AS key, SUM(f.predicted_quantity)::FLOAT AS units
+        FROM mart.fact_demand_forecast f JOIN mart.dim_date d ON d.date_key = f.target_date_key JOIN mart.dim_model m USING (model_key)
+        WHERE m.is_serving AND f.is_latest_for_target AND d.full_date BETWEEN :today AND :today + 6 GROUP BY 1""", today=business_today())}
+    plans = {i["sku"]: i for i in replenishment()["items"]}
+    items = rows("""SELECT product_key AS key, sku, product_name AS name, category, abc_class, xyz_class, reference_selling_price::FLOAT AS price
+                    FROM mart.dim_product WHERE product_key > 0""")
+    size = (days + step - 1) // step
+    for item in items:
+        item.update(units=0, revenue=0.0, before=0.0, orders=0, cancelled=0, spark=[0] * size)
+    known = {item["key"]: item for item in items}
+    for row in sales:
+        item = known.get(row["key"])
+        if item is None:
+            continue
+        if row["earlier"]:
+            item["before"] += row["revenue"]
+            continue
+        item["spark"][row["bucket"]] += int(row["units"])
+        for field in ("units", "revenue", "orders", "cancelled"):
+            item[field] += row[field]
+    for item in items:
+        plan = plans.get(item["sku"]) or {}
+        item.update(forecast=ahead.get(item.pop("key")), on_hand=plan.get("on_hand"), days_of_cover=plan.get("days_of_cover"),
+                    urgency=plan.get("urgency"), reorder_point=plan.get("reorder_point"))
+    items.sort(key=lambda i: (-i["revenue"], i["sku"]))
+    return {"items": items, "period": {"start": start, "end": end, "prev_start": prev_start, "prev_end": prev_end, "days": days}, "bucket_days": step}
 
 
 def latest_orders(limit: int = 9) -> list[dict]:

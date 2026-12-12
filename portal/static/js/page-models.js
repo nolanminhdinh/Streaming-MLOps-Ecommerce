@@ -1,4 +1,4 @@
-import { action, ago, algorithmName, api, card, clock, day, dec, dialog, empty, fill, h, head, num, pct, productHref, seconds, segmented, stamp, stat, table, tabs, tag, ticker, toast } from './core.js';
+import { action, ago, algorithmName, api, card, clock, day, dec, dialog, empty, fill, h, head, num, pct, productHref, seconds, segmented, skeleton, stamp, stat, strip, table, tabs, tag, ticker, toast } from './core.js';
 import { columns, lines } from './charts.js';
 import { productPicker } from './picker.js';
 
@@ -12,19 +12,25 @@ async function servingTab(root, signal) {
     const d = await api('/api/models');
     if (signal.aborted) return;
     const m = d.metadata ?? {}, r = d.ready.data ?? {}, b = d.batch ?? {}, drift = d.drift;
-    const live = d.live_error.filter((x) => x.wape !== null);
+    const live = d.live_error.filter((x) => x.wape !== null), own = live.some((x) => x.serving);
+    const at = (v) => Date.parse(v + 'T00:00:00Z') / 1000, { sold, ahead } = d.demand;
+    const mean = (rows) => rows.reduce((s, x) => s + Number(x.units), 0) / rows.length;
     fill(root,
       !d.ready.ok && h('div', { class: 'note bad', style: { marginBottom: '16px' } }, 'API dự báo chưa sẵn sàng: chưa nạp được mô hình hoặc chưa đọc được lịch sử.'),
       r.history_stale && h('div', { class: 'note warn', style: { marginBottom: '16px' } }, `Lịch sử đã xác nhận dừng ở ${day(r.history_end, true)}, cũ ${num(r.history_age_days)} ngày. Mô hình vẫn dự báo nhưng dựa trên dữ liệu cũ. Nạp thêm đơn để có ngày mới được xác nhận.`),
-      h('div', { class: 'grid g4' },
-        h('div', { class: 'card' }, stat('Phiên bản', `v${m.version ?? '–'} · ${algorithmName(m.champion_algorithm)}`, `${m.stage ?? ''}, đăng ký ${stamp(m.registered_at)}`, true)),
-        h('div', { class: 'card' }, stat('WAPE khi đánh giá', pct(m.metrics?.cv_wape, 2), 'Tổng sai số so với tổng lượng bán, walk-forward 3 fold')),
-        h('div', { class: 'card' }, stat('Độ lệch dự báo', biasText(b.cv_bias), b.cv_bias < 0 ? 'Thiên về dự báo thiếu' : 'Thiên về dự báo thừa')),
-        h('div', { class: 'card' }, stat('Nguồn dự báo', m.model_source === 'mlflow_registry' ? 'MLflow Registry' : 'Công thức dự phòng', `Học trên ${m.training_data_origin === 'warehouse_live' ? 'ngày đã xác nhận đủ dữ liệu' : m.training_data_origin}`, true))),
+      strip({ label: 'Phiên bản', value: `v${m.version ?? '–'} · ${algorithmName(m.champion_algorithm)}`, sub: `${m.stage ?? ''}, đăng ký ${stamp(m.registered_at)}`, word: true },
+        { label: 'Sai số khi đánh giá (WAPE)', value: pct(m.metrics?.cv_wape, 2), sub: 'Tổng sai số chia tổng lượng bán, walk-forward 3 fold' },
+        { label: 'Độ lệch dự báo', value: biasText(b.cv_bias), sub: b.cv_bias < 0 ? 'Thiên về dự báo thiếu' : 'Thiên về dự báo thừa' },
+        { label: 'Nguồn dự báo', value: m.model_source === 'mlflow_registry' ? 'MLflow Registry' : 'Công thức dự phòng', sub: `Học trên ${m.training_data_origin === 'warehouse_live' ? 'ngày đã xác nhận đủ dữ liệu' : m.training_data_origin}`, word: true }),
+      h('div', { class: 'grid' }, card('Nhu cầu toàn hệ thống', 'Tổng sản phẩm mỗi ngày', sold.length + ahead.length ? h('div', {},
+        lines([{ name: 'Đã bán', color: 'var(--single)', points: sold.map((x) => [at(x.day), Number(x.units)]) }, { name: 'Dự báo', color: 'var(--second)', points: ahead.map((x) => [at(x.day), x.units]), dash: '6 4' }],
+          { height: 250, format: num, gap: 86400 * 1.5, dots: true, label: 'Tổng nhu cầu đã bán và dự báo', xLabel: (v, full) => day(new Date(Math.round(v / 86400) * 86400000).toISOString(), full) }),
+        h('p', { class: 'small muted', style: { marginTop: '8px' } }, 'Chỗ đường bị ngắt là ngày chưa xác nhận đủ dữ liệu hoặc không có đơn.',
+          m.champion_algorithm === 'moving_average' && sold.length > 0 && ahead.length > 0 && mean(ahead) < mean(sold) / 2 && ' Trung bình trượt tính cả những ngày không có đơn, nên đường dự báo nằm thấp hơn những ngày có bán.')) : h('p', { class: 'muted' }, 'Chưa có số liệu.'))),
       h('div', { class: 'grid g2' },
         card('Sai số sau khi triển khai', 'WAPE theo ngày, dự báo trước 1 ngày', live.length
-          ? h('div', {}, columns(live.map((x) => ({ label: day(x.day), title: day(x.day, true), values: { w: x.wape }, x })), [{ key: 'w', name: 'WAPE', color: 'var(--single)' }], { height: 200, format: (v) => pct(v), axis: (v) => num(v) + '%', label: 'WAPE thực tế theo ngày', extra: (q) => [{ value: num(q.x.actual), name: 'bán thực tế' }, { value: num(q.x.predicted), name: 'đã dự báo' }] }),
-            h('p', { class: 'small muted' }, 'Chỉ chấm những ngày đã xác nhận đủ dữ liệu. Ngày nguồn chỉ chạy một phần sẽ có sai số rất cao.'))
+          ? h('div', {}, columns(live.map((x) => ({ label: `${day(x.day)} · v${x.version}`, title: `${day(x.day, true)}, ${algorithmName(x.algorithm)} v${x.version}`, values: { w: x.wape }, x })), [{ key: 'w', name: 'WAPE', color: 'var(--single)' }], { height: 200, every: live.length > 6 ? undefined : 1, format: (v) => pct(v), axis: (v) => num(v) + '%', label: 'WAPE thực tế theo ngày', extra: (q) => [{ value: num(q.x.actual), name: 'bán thực tế' }, { value: num(q.x.predicted), name: 'đã dự báo' }, { value: num(q.x.scored), name: 'SKU được chấm' }] }),
+            h('p', { class: 'small muted' }, !own && `Phiên bản ${m.version ?? ''} chưa có ngày nào chấm được; các cột là kết quả của phiên bản trước. `, 'Chỉ chấm ngày đã xác nhận đủ dữ liệu. Ngày nguồn chỉ chạy một phần có sai số rất cao.'))
           : empty('Chưa chấm được ngày nào', 'Cần một ngày đã xác nhận nằm trong khoảng dự báo.')),
         card('Dự báo theo lô gần nhất', b.snapshot_at_vn ? stamp(b.snapshot_at_vn) : null, table([{ label: '', cell: (x) => x[0] }, { label: '', num: true, cell: (x) => x[1] }], [
           ['Khoảng dự báo', `${day(b.forecast_from)} đến ${day(b.forecast_to, true)}`], ['SKU dùng mô hình', num(b.skus_model)], ['SKU dùng công thức dự phòng vì thiếu lịch sử', num(b.skus_heuristic)], ['SKU lỗi', num(b.skus_failed)], ['Lịch sử đến ngày', day(b.history_end, true)], ['Số đặc trưng đầu vào', num(m.input_feature_count)]]))),
@@ -67,7 +73,7 @@ async function registryTab(root, signal) {
       h('h2', { style: { margin: '26px 0 12px' } }, 'Các lượt huấn luyện'),
       d.groups.length ? d.groups.slice(0, 4).map((g) => h('div', { class: 'grid' }, card(`Lượt ${stamp(g.started_at)}`, `${g.experiment === 'demand-forecasting-portal' ? 'Chạy từ cổng này' : 'Chạy từ dòng lệnh'}${g.comparable ? '' : ', giao thức cũ nên không so được'}`, table([
         { label: 'Thuật toán', cell: (r) => h('span', {}, h('b', {}, algorithmName(r.algorithm)), r.run_id === g.best_run_id && [' ', tag('Tốt nhất lượt', 'ok')]) },
-        { label: 'WAPE', num: true, cell: (r) => pct(r.wape, 2) }, { label: 'Độ lệch', num: true, cell: (r) => biasText(r.bias) }, { label: 'MAE', num: true, cell: (r) => dec(r.mae, 2) }, { label: 'RMSE', num: true, cell: (r) => dec(r.rmse, 2) }, { label: 'Dòng chấm', num: true, cell: (r) => num(r.scored_rows) },
+        { label: 'WAPE', main: true, cell: (r) => h('span', { class: 'meter' }, h('i', { style: { width: `${(60 * (r.wape ?? 0)) / Math.max(...g.runs.map((x) => x.wape ?? 0), 1)}%` } }), pct(r.wape, 2)) }, { label: 'Độ lệch', num: true, cell: (r) => biasText(r.bias) }, { label: 'MAE', num: true, cell: (r) => dec(r.mae, 2) }, { label: 'RMSE', num: true, cell: (r) => dec(r.rmse, 2) }, { label: 'Dòng chấm', num: true, cell: (r) => num(r.scored_rows) },
         { label: '', cell: (r) => (g.comparable && !d.versions.some((v) => v.run_id === r.run_id) ? pick({ run_id: r.run_id }, `${algorithmName(r.algorithm)} của lượt này`) : h('span', { class: 'small muted' }, d.versions.filter((v) => v.run_id === r.run_id).map((v) => `Đã là v${v.version}`).join(', '))) }], g.runs)))) : empty('Chưa có lượt huấn luyện', 'Chạy một lượt ở mục Huấn luyện và drift.'),
       card('Nhật ký thay đổi mô hình', 'Mọi thao tác từ cổng này', table([{ label: 'Thời điểm', cell: (a) => stamp(a.at) }, { label: 'Thao tác', cell: (a) => ({ deploy: 'Triển khai', rollback: 'Đổi phiên bản', reload: 'Nạp lại' }[a.action]) }, { label: 'Từ → đến', cell: (a) => `${a.from_version ? 'v' + a.from_version + ' → ' : ''}${a.to_version ? 'v' + a.to_version : '–'}` }, { label: 'Kết quả', cell: (a) => tag(a.status === 'succeeded' ? 'Thành công' : 'Không thành công', a.status === 'succeeded' ? 'ok' : 'bad') }, { label: 'Ghi chú', cell: (a) => a.error ?? a.reason ?? '' }], d.audit, { none: 'Chưa có thay đổi nào.' })));
   };
@@ -152,7 +158,7 @@ export default async function render(root, signal, sub, detail) {
   let local = null;
   const open = (key) => {
     local?.abort(); local = new AbortController(); signal.addEventListener('abort', () => local.abort());
-    fill(body, h('p', { class: 'muted' }, 'Đang tải…'));
+    fill(body, skeleton());
     Promise.resolve({ 'phuc-vu': servingTab, 'phien-ban': registryTab, 'huan-luyen': jobsTab, 'du-bao': predictTab }[key](body, local.signal, detail)).catch((e) => fill(body, h('div', { class: 'note bad' }, e.message)));
   };
   const current = TABS.some(([k]) => k === sub) ? sub : 'phuc-vu';

@@ -10,7 +10,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Trạng thái hiện tại (21/11/2026)
 
-- **Commit:** ngày 23/11 đã commit và push lên `origin/main` (`2417911`) phần mã, test, tài liệu, PBIP (không có `cache.abf`) và bằng chứng nhỏ trong `output/`. Không commit (giữ trên máy): `output/bao-cao-do-an-*` (báo cáo Word/PDF, ảnh minh chứng AI), `output/docx/`, `output/models/`, `tmp/`, `Tai_lieu_chat_DATN_2026-11-08*`, `.tools/`, `.audit-e2e/`, mọi tệp `*.zip`. Hỏi sinh viên trước mỗi lần commit.
+- **Commit:** ngày 23/11 đã commit và push lên `origin/main` (`cf5ef98`, gộp từ hai commit rồi force push để xóa link Google Docs khỏi lịch sử) phần mã, test, tài liệu, PBIP (không có `cache.abf`) và bằng chứng nhỏ trong `output/`. Không commit (giữ trên máy): `output/bao-cao-do-an-*` (báo cáo Word/PDF, ảnh minh chứng AI), `output/docx/`, `output/models/`, `tmp/`, `Tai_lieu_chat_DATN_2026-11-08*`, `.tools/`, `.audit-e2e/`, mọi tệp `*.zip`. Hỏi sinh viên trước mỗi lần commit.
 - **Stack đang tắt** bằng `docker compose --profile demo stop`; volume còn nguyên.
 - **Pipeline:**
   - đã kiểm chứng end-to-end;
@@ -65,12 +65,28 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - đọc lại văn phong, kiểm tra Bảng AI-1;
     - thay ảnh Power BI sau khi chỉnh giao diện.
 
+- **Slide bảo vệ (27/11/2026):** `output/slide-bao-ve-2026-11-26/` có `Slide-bao-ve-DATN-DinhCongMinh.pptx` (21 slide, dựng trên mẫu Bộ môn `~/Downloads/Mẫu trình bày báo cáo ĐATN CNTT Địa học.pptx`, ghi chú thuyết trình trong Notes), bản PDF, và `Kich-ban-thuyet-trinh-bao-ve-DATN.docx`/`.pdf` (khoảng 14 phút). Nguồn dựng ở `nguon/` (`noidung.py` là lời nói, `build_deck.py <mẫu> <output> <đích>`). Máy không có python-pptx/Node nên dựng thẳng XML; PowerPoint COM phải mở bằng `POWERPNT.EXE` + moniker (HKCU `PowerPoint.Application` cũng trỏ sang WPS `wpp.exe`). Với Word: chờ cửa sổ WINWORD hiện tệp rồi mới `BindToMoniker` (`word_export_safe.ps1`), nếu không moniker rơi sang WPS.
+
+- **Video demo (30/11/2026):** `output/slide-bao-ve-2026-11-26/Video-demo-he-thong.mp4` (2 phút 42 giây, 1920×1080, giọng đọc edge-tts `vi-VN-NamMinhNeural` kiểu `mo-ta`, phụ đề). Dự án Remotion ở `output/video-demo/` (`kich-ban.json` = lời đọc và mốc cắt, `chuan-bi.py` tính thời lượng ra `src/data.json`, `npx remotion render DemoHeThong out/...`). Cảnh quay thật bằng ffmpeg `gdigrab` theo vùng cửa sổ ngày 29/11 (bật stack, chạy producer khoảng 10 phút, phát một đợt FlowLab có nhãn `WEB…`, Refresh Power BI rồi đóng **không lưu**). Bộ skill video của `phido0410/claude-video-skills` đã cài vào `~/.claude/skills`; Node.js LTS cài bằng winget. Video thứ hai `Video-thiet-ke-he-thong.mp4` (2 phút 18 giây, composition `ThietKeHeThong`, nội dung `kich-ban-thiet-ke.json`, `chuan-bi-thiet-ke.py`): 9 phần, mỗi phần “đã chọn / thay vì / vì sao / số đo”. edge-tts hay bị giới hạn tần suất: dùng `tts-tung-canh.py` (từng cảnh, nghỉ và thử lại).
+
 - **Cổng điều hành (12/12/2026):** service `portal` (profile `demo`, `http://localhost:8060`, mã ở `portal/`: FastAPI + JS thuần, không cần Internet), theo yêu cầu sinh viên gom toàn hệ thống vào một web: tổng quan (đọc `mart`), luồng dữ liệu + phát mô phỏng, nạp tệp / kéo API / nhận đẩy qua khóa API (đều qua Kafka, bước kiểm tra dùng lại mã ETL), giám sát (Prometheus, vẽ lại dashboard Grafana từ tệp provisioning), mô hình (registry, huấn luyện thử, drift, triển khai có cổng chất lượng và khôi phục), đặt hàng. Power BI giữ vai trò phân tích theo nghiệp vụ. Hướng dẫn `docs/05-how-to-run/cong-dieu-hanh.md`, nhật ký lần 16, test `tests/test_portal.py`.
   - **Không** bật nhúng/anonymous cho Grafana (đã bị chặn vì nới quyền truy cập).
   - **Không** gọi `/api/models/deploy` trên stack thật khi chưa hỏi sinh viên: nó đổi mô hình đang phục vụ. Huấn luyện thử và drift không công bố thì an toàn (chạy trong thư mục tạm).
   - Lượt huấn luyện thử 12/12 (dữ liệu đến 29/11): Trung bình trượt 77,38% tốt hơn Naive 91,03%. Báo cáo vẫn theo lượt 16/11.
   - **Mô hình đang phục vụ đã đổi:** 12/12 lúc 14h37 sinh viên bấm triển khai trên cổng, v4 (Naive) → **v5 (Trung bình trượt, WAPE 77,38%)**; v4 ở Archived, quay lại được từ tab “Thí nghiệm và phiên bản”. Nhật ký: `data/portal/model_audit.jsonl`. Báo cáo, slide, tài liệu ôn tập và video vẫn ghi Naive v4.
-  - Phát hiện chưa sửa: cờ `is_cod` không được chuyển qua bước hợp nhất schema nên đơn COD Shopee (giao trước, trả sau) bị cách ly `SHIP_TIME_BEFORE_PAY_TIME`.
+  - Lỗi COD (`is_cod` bị rơi khi hợp nhất schema) đã sửa ngày 13/12, xem mục dưới.
+
+- **Hoàn thiện giao diện cổng (13/12/2026):** nhật ký `docs/04-pipeline-updates/lan-18-hoan-thien-giao-dien-cong-2026-12-13.md`. 312 test thường đạt.
+  - Nhận định ở Tổng quan (việc cần chú ý, phân rã LMDI) là hàm thuần theo luật trong `portal/insights.py`; bộ lọc nằm trên địa chỉ trang (`?ky=&san=`); trang mới Sản phẩm (`/api/catalog`) và Power BI.
+  - Sửa tệp trong `portal/static/` thấy ngay; sửa Python trong `portal/` phải restart service `portal`.
+  - Các lỗi nhỏ còn lại không ảnh hưởng vận hành: sinh viên quyết định để lại.
+
+- **Sửa lỗi sau đợt kiểm tra hệ thống (13/12/2026):** nhật ký `docs/04-pipeline-updates/lan-17-sua-loi-sau-kiem-tra-he-thong-2026-12-13.md`. 305 test thường, 13 test mart đạt.
+  - `mart.refresh()` nạp mọi dự báo mart chưa có, không lọc theo `forecast_id`; batch-forecaster chạy lại mỗi ngày mới; serving không lưu dự báo cho ngày đã qua.
+  - API và cổng dùng fastapi 0.135.1 + starlette 1.3.1 + requests 2.33.0; mlflow 2.14.1 và lightgbm 4.4.0 chưa nâng (phải làm riêng). Ảnh cũ giữ ở tag `truoc-2026-12-13`.
+  - `warehouse/etl/load.py`: đơn thiếu tên/khối lượng sản phẩm hoặc tên cửa hàng thì giữ giá trị đang có trong kho, không ghi đè bằng mặc định. `unit_cost` vẫn là giá của đơn mới nhất, nên **tệp thử phải dùng SKU riêng**, không dùng SKU thật.
+  - Sao lưu: `python scripts/backup_warehouse.py --verify` (ghi vào `backups/`, không commit).
+  - **Sinh viên quyết định chưa sửa bảo mật mạng** (cổng mở ra LAN, mật khẩu mặc định) vì đang phát triển trên máy cá nhân; không tự sửa khi chưa được yêu cầu.
 
 ## Quyết định của sinh viên (phải tuân theo)
 

@@ -187,6 +187,10 @@ def alerts() -> dict:
     return {"rules": rules, "targets": targets, "history": alert_history()}
 
 
+def firing() -> int:
+    return len([a for a in prometheus("alerts")["alerts"] if a["state"] == "firing"])
+
+
 def alert_history(limit: int = 20) -> list[dict]:
     """Cảnh báo mà bộ nhận nội bộ đã ghi lại; đọc phần cuối tệp để không nạp cả lịch sử dài."""
     path = DATA / "monitoring/alerts.jsonl"

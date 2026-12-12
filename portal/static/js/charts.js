@@ -3,6 +3,7 @@ import { h, fill, table } from './core.js';
 
 const COLORS = { shopee: 'var(--shopee)', tiktok: 'var(--tiktok)' };
 const LINES = ['var(--single)', 'var(--second)', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#6a4ce2', '#ec4647'];
+const GHOST = '#39425f';
 export const colorOf = (key, i = 0) => COLORS[key] ?? LINES[i % LINES.length];
 
 const tip = document.getElementById('tip');
@@ -51,14 +52,15 @@ function axes(width, height, pad, marks, y, format) {
 }
 
 /** Cột (chồng): data = [{ key, label, values: { seriesKey: number } }] */
-export function columns(data, series, { height = 250, format, axis = format, label, every, extra, only = () => true }) {
+export function columns(data, series, { height = 250, format, axis = format, label, every, extra, only = () => true, ghost, ghostName }) {
   const total = (d) => series.reduce((sum, s) => sum + (d.values[s.key] ?? 0), 0);
   const draw = (width) => {
-    const marks = ticks(Math.max(...data.map(total), 0)), top = marks.at(-1);
+    const marks = ticks(Math.max(...data.map(total), ...(ghost ? data.map((d) => ghost(d) ?? 0) : []), 0)), top = marks.at(-1);
     const pad = { l: 12 + Math.max(...marks.map((m) => axis(m).length)) * 6.6, r: 4, t: 10, b: 26 };
     const band = (width - pad.l - pad.r) / data.length, bar = Math.min(24, Math.max(2, band * 0.68));
     const y = (v) => pad.t + (height - pad.t - pad.b) * (1 - v / top);
-    const step = every ?? Math.max(1, Math.ceil(52 / band));
+    const letters = Math.max(...data.map((d) => d.label.length)) * 6.6;
+    const step = Math.max(every ?? 1, Math.ceil((every ? letters + 6 : Math.max(52, letters + 14)) / band));
     const svg = h('svg', { height, viewBox: `0 0 ${width} ${height}` }, axes(width, height, pad, marks, y, axis));
     const plot = h('g', {});
     data.forEach((d, i) => {
@@ -75,11 +77,12 @@ export function columns(data, series, { height = 250, format, axis = format, lab
         const box = hit.getBoundingClientRect();
         showTip(event.clientX || box.x + box.width / 2, event.clientY || box.y + 40, d.title ?? d.label,
           [...series.filter((s) => only(d, s)).map((s) => ({ color: s.color, value: format(d.values[s.key] ?? 0), name: s.name })),
-            ...(series.filter((s) => only(d, s)).length > 1 ? [{ value: format(total(d)), name: 'Tổng' }] : []), ...(extra?.(d) ?? [])]);
+            ...(series.filter((s) => only(d, s)).length > 1 ? [{ value: format(total(d)), name: 'Tổng' }] : []), ...(ghost && ghost(d) !== null ? [{ color: GHOST, value: format(ghost(d)), name: ghostName?.(d) ?? 'kỳ trước' }] : []), ...(extra?.(d) ?? [])]);
       };
       const leave = () => { plot.classList.remove('dim'); group.style.opacity = ''; hideTip(); };
       const hit = h('rect', { class: 'hit', x: pad.l + band * i, y: pad.t, width: band, height: height - pad.t - pad.b, tabindex: data.length <= 40 ? 0 : null, onpointermove: show, onfocus: show, onpointerleave: leave, onblur: leave });
       plot.append(group);
+      if (ghost?.(d) > 0) plot.append(h('line', { class: 'ghost', x1: x - Math.min(3, band * 0.12), x2: x + bar + Math.min(3, band * 0.12), y1: y(ghost(d)), y2: y(ghost(d)) }));
       svg.append(hit);
       if (i % step === 0) svg.append(h('text', { x: pad.l + band * (i + 0.5), y: height - 7, 'text-anchor': 'middle' }, d.label));
     });
@@ -87,13 +90,14 @@ export function columns(data, series, { height = 250, format, axis = format, lab
     return svg;
   };
   return frame(height, draw, {
-    label, legend: series.length > 1 ? legend(series) : null, rows: data,
-    columns: [{ label: '', cell: (d) => d.title ?? d.label }, ...series.map((s) => ({ label: s.name, num: true, cell: (d) => (only(d, s) ? format(d.values[s.key] ?? 0) : '–') }))],
+    label, rows: data,
+    legend: series.length > 1 || ghost ? h('div', { class: 'legend' }, legend(series).childNodes.length > 0 && [...legend(series).childNodes], ghost && h('span', {}, h('i', { class: 'line', style: { background: GHOST } }), 'Kỳ trước')) : null,
+    columns: [{ label: '', cell: (d) => d.title ?? d.label }, ...series.map((s) => ({ label: s.name, num: true, cell: (d) => (only(d, s) ? format(d.values[s.key] ?? 0) : '–') })), ...(ghost ? [{ label: 'Kỳ trước', num: true, cell: (d) => (ghost(d) === null ? '–' : format(ghost(d))) }] : [])],
   });
 }
 
 /** Đường theo thời gian: series = [{ name, color, points: [[x, y]] }] */
-export function lines(series, { height = 200, format, axis = format, xLabel, label, ref, start, end, area, gap = Infinity }) {
+export function lines(series, { height = 200, format, axis = format, xLabel, label, ref, start, end, area, dots: marked, gap = Infinity }) {
   const shown = series.map((s, i) => ({ ...s, color: s.color ?? colorOf(s.key, i) })).filter((s) => s.points.length);
   if (!shown.length) return h('p', { class: 'muted', style: { padding: '24px 0' } }, 'Chưa có số đo trong khoảng này.');
   const from = start ?? Math.min(...shown.map((s) => s.points[0][0])), to = end ?? Math.max(...shown.map((s) => s.points.at(-1)[0]));
@@ -109,7 +113,7 @@ export function lines(series, { height = 200, format, axis = format, xLabel, lab
       const at = from + ((to - from) * i) / count;
       svg.append(h('text', { x: x(at), y: height - 7, 'text-anchor': i === 0 ? 'start' : i === count ? 'end' : 'middle' }, xLabel(at)));
     }
-    if (ref) svg.append(h('line', { class: 'ref', x1: pad.l, x2: width - pad.r, y1: y(ref.value), y2: y(ref.value) }), h('text', { x: width - pad.r, y: y(ref.value) - 5, 'text-anchor': 'end' }, ref.label));
+    if (ref) svg.append(h('line', { class: 'ref', x1: pad.l, x2: width - pad.r, y1: y(ref.value), y2: y(ref.value) }));
     for (const s of shown) {
       const runs = [];
       s.points.forEach((p, i) => { if (i === 0 || p[0] - s.points[i - 1][0] > gap) runs.push([]); runs.at(-1).push(p); });
@@ -120,6 +124,8 @@ export function lines(series, { height = 200, format, axis = format, xLabel, lab
           : h('circle', { cx: x(run[0][0]), cy: y(run[0][1]), r: 3, fill: s.color }));
       }
     }
+    if (marked) for (const s of shown) if (!s.dash) svg.append(...s.points.map((p) => h('circle', { cx: x(p[0]), cy: y(p[1]), r: 3, fill: s.color, stroke: '#fff', 'stroke-width': 1.5 })));
+    if (ref) svg.append(h('text', { class: 'ref-label', x: width - pad.r, y: y(ref.value) - 6, 'text-anchor': 'end' }, ref.label));
     const hair = h('line', { class: 'hair', y1: pad.t, y2: height - pad.b, visibility: 'hidden' });
     const dots = shown.map((s) => h('circle', { r: 4.5, fill: s.color, stroke: '#fff', 'stroke-width': 2, visibility: 'hidden' }));
     let index = stops.length - 1;
@@ -152,9 +158,9 @@ export function lines(series, { height = 200, format, axis = format, xLabel, lab
   });
 }
 
-export function bars(rows, { value, name, format, title, link }) {
+export function bars(rows, { value, name, format, title, link, side }) {
   const max = Math.max(...rows.map(value), 0);
-  return h('div', { class: 'bars' }, rows.map((r) => h(link ? 'a' : 'div', { title: title?.(r), href: link?.(r) }, h('span', { class: 'name' }, name(r)), h('span', { class: 'num' }, format(value(r))), h('span', { class: 'track' }, h('i', { style: { width: max ? `${(100 * value(r)) / max}%` : 0 } })))));
+  return h('div', { class: 'bars' }, rows.map((r) => h(link ? 'a' : 'div', { title: title?.(r), href: link?.(r) }, h('span', { class: 'name' }, name(r)), h('span', { class: 'num' }, format(value(r)), side && h('small', {}, side(r))), h('span', { class: 'track' }, h('i', { style: { width: max ? `${(100 * value(r)) / max}%` : 0 } })))));
 }
 
 /** Một tổng chia thành các phần, có chú giải kèm số. parts = [{ name, value, color, ink }] */
@@ -164,4 +170,62 @@ export function split(parts, format) {
     h('div', { class: 'split', role: 'img', 'aria-label': used.map((p) => `${p.name} ${format(p.value)}`).join(', ') },
       used.map((p) => { const share = (100 * p.value) / total; return h('span', { style: { flex: `${p.value} 1 0`, background: p.color, color: p.ink ?? '#fff', paddingLeft: share < 9 ? 0 : null }, title: `${p.name}: ${format(p.value)}` }, share >= 9 ? `${Math.round(share)}%` : ''); })),
     h('div', { class: 'legend' }, used.map((p) => h('span', {}, h('i', { style: { background: p.color } }), `${p.name}: ${format(p.value)}`))));
+}
+
+/** Cầu nối hai tổng: rows = [{ name, from, to, text, tone, note }], mỗi thanh nối tiếp chỗ thanh trước dừng lại. */
+export function bridge(rows) {
+  const max = Math.max(...rows.flatMap((r) => [r.from, r.to]), 1), at = (v) => `${(100 * v) / max}%`;
+  return h('div', { class: 'bridge' }, rows.map((r) => h('div', { class: r.tone ?? '' },
+    h('span', { class: 'name' }, r.name, r.note && h('small', {}, r.note)),
+    h('span', { class: 'track' }, h('i', { style: { left: at(Math.min(r.from, r.to)), width: at(Math.abs(r.to - r.from)) } })),
+    h('span', { class: 'num' }, r.text))));
+}
+
+/** Thanh hai phía quanh mốc 0: rows = [{ name, value, href, title }], giá trị âm nằm bên trái. */
+export function diverging(rows, format) {
+  const max = Math.max(...rows.map((r) => Math.abs(r.value)), 1);
+  return h('div', { class: 'diverging' }, rows.map((r) => h('a', { href: r.href, title: r.title, class: r.value < 0 ? 'down' : 'up' },
+    h('span', { class: 'name' }, r.name), h('span', { class: 'track' }, h('i', { style: { width: `${(50 * Math.abs(r.value)) / max}%` } })), h('span', { class: 'num' }, `${r.value < 0 ? '−' : '+'}${format(Math.abs(r.value))}`))));
+}
+
+const HEAT = ['#eef2fb', '#cfdcf5', '#a5bfeb', '#759cdd', '#4677c8', '#2555a4', '#15387a'];
+const WEEKDAYS = ['Thứ hai', 'Thứ ba', 'Thứ tư', 'Thứ năm', 'Thứ sáu', 'Thứ bảy', 'Chủ nhật'];
+/** Lịch nhiệt thứ × giờ. Bậc màu theo căn bậc hai để giờ cao điểm không làm mờ hết các giờ còn lại. */
+export function heatmap(cells, format, unit) {
+  const found = new Map(cells.map((c) => [`${c.weekday}-${c.hour}`, c.orders])), max = Math.max(...cells.map((c) => c.orders), 1);
+  const value = (w, hour) => found.get(`${w + 1}-${hour}`) ?? 0;
+  const level = (v) => (v === 0 ? 0 : Math.max(1, Math.ceil(Math.sqrt(v / max) * (HEAT.length - 1))));
+  const draw = (width, height) => {
+    const left = width > 420 ? 66 : 30, cell = (width - left) / 24, row = (height - 22) / 7, gap = cell > 12 ? 2 : 1;
+    const svg = h('svg', { height, viewBox: `0 0 ${width} ${height}`, onpointerleave: hideTip });
+    WEEKDAYS.forEach((name, w) => {
+      svg.append(h('text', { x: 0, y: row * w + row / 2 + 4 }, width > 420 ? name : w === 6 ? 'CN' : `T${w + 2}`));
+      for (let hour = 0; hour < 24; hour++) {
+        const v = value(w, hour);
+        svg.append(h('rect', { class: 'heat', x: left + cell * hour, y: row * w, width: cell - gap, height: row - gap, rx: 3, fill: HEAT[level(v)],
+          onpointermove: (e) => showTip(e.clientX, e.clientY, `${name}, ${hour} giờ đến ${hour + 1} giờ`, [{ value: format(v), name: unit }]) }));
+      }
+    });
+    for (let hour = 0; hour < 24; hour += width > 420 ? 3 : 6) svg.append(h('text', { x: left + cell * hour, y: height - 5 }, `${hour}h`));
+    return svg;
+  };
+  return frame(236, draw, { label: `Số ${unit} theo thứ và giờ`, rows: WEEKDAYS.map((name, w) => ({ name, w })),
+    legend: h('div', { class: 'legend' }, h('span', {}, '0', h('b', { class: 'scale' }, HEAT.map((c) => h('i', { style: { background: c } }))), `${format(max)} ${unit}`)),
+    columns: [{ label: '', cell: (r) => r.name }, ...[...Array(24).keys()].map((hour) => ({ label: `${hour}h`, num: true, cell: (r) => format(value(r.w, hour)) }))] });
+}
+
+/** Cột nhỏ trong bảng, cho thấy nhịp bán; số cụ thể nằm ở cột bên cạnh và trong chú thích khi rê chuột. */
+export function spark(values, title) {
+  const max = Math.max(...values, 1), width = 112, height = 28, band = width / values.length;
+  return h('svg', { class: 'spark', width, height, viewBox: `0 0 ${width} ${height}`, role: 'img', 'aria-label': title }, h('line', { x1: 0, x2: width, y1: height - 0.5, y2: height - 0.5 }),
+    values.map((v, i) => v > 0 && h('rect', { x: i * band, y: height - 1 - Math.max(1.5, (v / max) * (height - 3)), width: Math.max(1, band - 1), height: Math.max(1.5, (v / max) * (height - 3)) })));
+}
+
+/** Tồn hiện có đặt trên thước gồm điểm đặt hàng và mức tồn mục tiêu. */
+export function bullet({ on_hand: stock, reorder_point: point, order_up_to: target }) {
+  const max = Math.max(stock ?? 0, point ?? 0, target ?? 0, 1), at = (v) => `${(100 * Math.max(0, v)) / max}%`, low = point !== null && stock <= point;
+  const text = `Tồn ${stock}, điểm đặt hàng ${Math.round(point ?? 0)}, mục tiêu ${Math.round(target ?? 0)}`;
+  return h('div', { class: 'bullet', title: text, role: 'img', 'aria-label': text },
+    h('div', { class: 'track' }, h('i', { class: low ? 'low' : '', style: { width: at(stock ?? 0) } }), point > 0 && h('b', { style: { left: at(point) } })),
+    h('div', { class: 'scale-text' }, h('span', {}, 'Tồn ', h('strong', {}, (stock ?? 0).toLocaleString('vi-VN'))), point > 0 && h('span', {}, `điểm đặt ${Math.round(point).toLocaleString('vi-VN')}`)));
 }

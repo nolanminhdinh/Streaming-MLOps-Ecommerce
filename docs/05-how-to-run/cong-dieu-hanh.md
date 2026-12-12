@@ -13,13 +13,36 @@ FlowLab (cổng 8050) vẫn giữ nguyên cho các tình huống thử có nhãn
 
 | Trang | Làm được gì | Nguồn số liệu |
 |---|---|---|
-| Tổng quan | Doanh thu, đơn, tỷ lệ hủy, sản phẩm, tỉnh thành, tồn kho theo kỳ và theo sàn | Schema `mart`, cùng nguồn với Power BI |
+| Tổng quan | Năm chỉ số so với kỳ trước (bấm để đổi biểu đồ), việc cần chú ý, vì sao doanh thu đổi, sản phẩm tăng giảm, giờ khách đặt, tồn kho | Schema `mart`, cùng nguồn với Power BI |
+| Sản phẩm | So sánh toàn bộ SKU: nhịp bán, doanh thu hai kỳ, tỷ lệ hủy, dự báo, tồn; lọc theo ngành hàng và tình trạng | Schema `mart` |
 | Chi tiết sản phẩm | Mở bằng cách bấm tên sản phẩm ở trang khác: lượng bán, dự báo, tồn kho, đề xuất đặt hàng, đơn gần nhất của một SKU | Schema `mart` |
-| Luồng dữ liệu | Theo dõi đơn đi qua Kafka, kho thô, kiểm định, kho; phát đơn mô phỏng; mở xem từng tệp thô và dòng bị cách ly | Offset Kafka, `data/pipeline/`, PostgreSQL |
+| Luồng dữ liệu | Theo dõi đơn đi qua Kafka, kho thô, kiểm định, kho, có logo công cụ ở từng bước; phát đơn mô phỏng; mở xem từng tệp thô và dòng bị cách ly | Offset Kafka, `data/pipeline/`, PostgreSQL |
 | Nạp dữ liệu | Tải tệp CSV, Excel, JSON; lấy định kỳ từ API; nhận đơn do hệ thống ngoài gửi tới | Đẩy vào Kafka |
 | Giám sát | Chỉ số chính, dashboard Grafana, 9 luật cảnh báo, truy vấn PromQL | Prometheus |
 | Mô hình AI | Mô hình đang phục vụ, sai số thực tế, thí nghiệm, phiên bản, huấn luyện thử, drift, thử dự báo | MLflow, API dự báo, `mart` |
-| Đặt hàng, Power BI | Đề xuất đặt hàng kèm lý do; tìm, lọc theo nhóm ABC, sắp xếp theo cột; tải phiếu đặt hàng, trạng thái data mart | `mart.fact_replenishment_daily` |
+| Đặt hàng | Đề xuất kèm lý do; bỏ chọn, sửa số lượng rồi tải phiếu; hạn đặt hàng và lịch sử đánh giá | `mart.fact_replenishment_daily` |
+| Power BI | Mỗi trang báo cáo trả lời câu hỏi gì, cách mở và Refresh, trạng thái data mart | Schema `mart` |
+
+## Đọc trang Tổng quan
+
+- **Cần chú ý** xếp việc nặng trước: SKU phải đặt, tỷ lệ hủy tăng, tồn kho cũ, dự báo sắp hết hạn, hàng tồn nhiều. Không có việc thì
+  mục này nói rõ là không có.
+- **Vì sao doanh thu tăng, giảm** tách mức thay đổi theo ba yếu tố: số đơn, tỷ lệ đơn không hủy, giá trị mỗi đơn. Cách tính là phân rã
+  theo trung bình logarit (LMDI), ba phần cộng lại đúng bằng mức thay đổi. Công thức ở `portal/insights.py`.
+- Kỳ trước không có đơn thì các phần so sánh được ẩn.
+- Dữ liệu trong kho là mô phỏng và có các đợt thử tải, nên mức tăng giảm có thể do đợt thử. Ví dụ đợt thử tải ngày 22/11 chiếm 82% số
+  đơn hủy của 30 ngày gần nhất tính tại 13/12.
+
+## Phiếu đặt hàng
+
+Phiếu ban đầu gồm mọi SKU hệ thống đề xuất. Người quản lý bỏ chọn, thêm SKU khác hoặc sửa số lượng; tệp CSV ghi cả **số lượng đề xuất**
+và **số lượng đặt**. Phiếu đang soạn chỉ nằm trên trình duyệt: cổng không gửi đơn cho nhà cung cấp và không ghi vào kho.
+
+## Tìm nhanh và gửi liên kết
+
+- `Ctrl K` (hoặc nút kính lúp) mở hộp tìm sản phẩm và trang.
+- Kỳ báo cáo, sàn và bộ lọc nằm trên địa chỉ trang, ví dụ `#/tong-quan?ky=90&san=shopee`. Chép địa chỉ là giữ nguyên góc nhìn.
+- Mọi biểu đồ có số chi tiết khi rê chuột và nút **Xem bảng số**. Cổng dùng được trên điện thoại; màn hình hẹp ẩn bớt cột phụ.
 
 ## Nạp dữ liệu
 
