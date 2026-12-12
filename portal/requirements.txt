@@ -1,0 +1,22 @@
+# Cổng điều hành: web + nạp dữ liệu + chạy huấn luyện thử trong vùng làm việc riêng.
+# Giữ cùng phiên bản với serving/requirements.txt để artifact huấn luyện nạp được ở serving.
+fastapi==0.111.0
+uvicorn[standard]==0.30.1
+python-multipart==0.0.9
+pydantic==2.7.4
+python-dotenv==1.0.1
+requests==2.32.3
+openpyxl==3.1.5
+kafka-python-ng==2.2.3
+lz4==4.4.5
+minio==7.2.7
+pyarrow>=15.0.0,<16.0.0
+psycopg2-binary==2.9.9
+SQLAlchemy==2.0.31
+boto3==1.34.131
+mlflow==2.14.1
+numpy==1.26.4
+pandas==2.2.2
+lightgbm==4.4.0
+scikit-learn==1.5.1
+joblib>=1.3

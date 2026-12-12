@@ -76,10 +76,6 @@ def _signal_handler(sig, frame):
     _running = False
 
 
-signal.signal(signal.SIGINT, _signal_handler)
-signal.signal(signal.SIGTERM, _signal_handler)
-
-
 # ─── Kafka Consumer ───
 
 def decode_event(payload):
@@ -250,6 +246,9 @@ def flush_batch_to_minio(
 # ─── Main Loop ───
 
 def main():
+    # Đăng ký ở đây thay vì lúc import, để module khác dùng lại hàm trong luồng phụ.
+    signal.signal(signal.SIGINT, _signal_handler)
+    signal.signal(signal.SIGTERM, _signal_handler)
     global _running
 
     logger.info("═" * 60)

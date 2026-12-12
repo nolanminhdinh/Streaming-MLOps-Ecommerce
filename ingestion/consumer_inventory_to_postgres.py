@@ -59,10 +59,6 @@ def _signal_handler(sig, frame):
     _running = False
 
 
-signal.signal(signal.SIGINT, _signal_handler)
-signal.signal(signal.SIGTERM, _signal_handler)
-
-
 def build_consumer(retries: int = 5, retry_delay: float = 3.0) -> KafkaConsumer:
     for attempt in range(1, retries + 1):
         try:
@@ -209,6 +205,9 @@ def flush_inventory_batch(engine, records, quarantine_client=None):
 
 
 def main():
+    # Đăng ký ở đây thay vì lúc import: cổng điều hành dùng lại prepare_snapshots trong luồng phụ.
+    signal.signal(signal.SIGINT, _signal_handler)
+    signal.signal(signal.SIGTERM, _signal_handler)
     logger.info("═" * 60)
     logger.info("  Kafka Consumer → PostgreSQL (Fact_Inventory_Daily)")
     logger.info("  Topic: %s | Batch: %d msg hoặc %ds", TOPIC_INVENTORY, BATCH_SIZE, BATCH_TIMEOUT_SEC)

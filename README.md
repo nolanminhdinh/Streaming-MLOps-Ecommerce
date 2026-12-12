@@ -113,6 +113,10 @@ Xem chi tiết đề cương tuần tại [docs/06-weekly-progress](docs/06-week
 
 ## 6. Hướng dẫn chạy nhanh
 
+**Cổng điều hành (dùng hằng ngày):** mở Docker Desktop, chạy `start_portal.bat`, rồi truy cập
+<http://localhost:8060>. Một trang cho báo cáo tổng quan, luồng dữ liệu, nạp tệp hoặc nối API, giám sát và quản trị mô hình.
+[Hướng dẫn cổng điều hành](docs/05-how-to-run/cong-dieu-hanh.md).
+
 **Trang demo bảo vệ:** mở Docker Desktop, chạy `start_demo_web.bat`, rồi truy cập
 <http://127.0.0.1:8050>. Có tổng quan kiến trúc, phát đợt đơn có nhãn vào Kafka,
 đối chiếu Lake/Warehouse/quarantine, thử gửi lại chống trùng, dự báo và tồn kho.

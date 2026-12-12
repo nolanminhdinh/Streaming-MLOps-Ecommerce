@@ -65,6 +65,13 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
     - đọc lại văn phong, kiểm tra Bảng AI-1;
     - thay ảnh Power BI sau khi chỉnh giao diện.
 
+- **Cổng điều hành (12/12/2026):** service `portal` (profile `demo`, `http://localhost:8060`, mã ở `portal/`: FastAPI + JS thuần, không cần Internet), theo yêu cầu sinh viên gom toàn hệ thống vào một web: tổng quan (đọc `mart`), luồng dữ liệu + phát mô phỏng, nạp tệp / kéo API / nhận đẩy qua khóa API (đều qua Kafka, bước kiểm tra dùng lại mã ETL), giám sát (Prometheus, vẽ lại dashboard Grafana từ tệp provisioning), mô hình (registry, huấn luyện thử, drift, triển khai có cổng chất lượng và khôi phục), đặt hàng. Power BI giữ vai trò phân tích theo nghiệp vụ. Hướng dẫn `docs/05-how-to-run/cong-dieu-hanh.md`, nhật ký lần 16, test `tests/test_portal.py`.
+  - **Không** bật nhúng/anonymous cho Grafana (đã bị chặn vì nới quyền truy cập).
+  - **Không** gọi `/api/models/deploy` trên stack thật khi chưa hỏi sinh viên: nó đổi mô hình đang phục vụ. Huấn luyện thử và drift không công bố thì an toàn (chạy trong thư mục tạm).
+  - Lượt huấn luyện thử 12/12 (dữ liệu đến 29/11): Trung bình trượt 77,38% tốt hơn Naive 91,03%. Báo cáo vẫn theo lượt 16/11.
+  - **Mô hình đang phục vụ đã đổi:** 12/12 lúc 14h37 sinh viên bấm triển khai trên cổng, v4 (Naive) → **v5 (Trung bình trượt, WAPE 77,38%)**; v4 ở Archived, quay lại được từ tab “Thí nghiệm và phiên bản”. Nhật ký: `data/portal/model_audit.jsonl`. Báo cáo, slide, tài liệu ôn tập và video vẫn ghi Naive v4.
+  - Phát hiện chưa sửa: cờ `is_cod` không được chuyển qua bước hợp nhất schema nên đơn COD Shopee (giao trước, trả sau) bị cách ly `SHIP_TIME_BEFORE_PAY_TIME`.
+
 ## Quyết định của sinh viên (phải tuân theo)
 
 **Phạm vi (08/11/2026)**
