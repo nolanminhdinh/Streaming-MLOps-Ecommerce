@@ -38,7 +38,7 @@ FIELDS = {
                      "shipped_time", "completed_time", "cancel_time", "cancel_reason", "model_discounted_price",
                      "seller_discount", "shopee_discount", "voucher_from_seller", "voucher_from_shopee",
                      "commission_fee", "service_fee", "transaction_fee", "actual_shipping_fee",
-                     "estimated_shipping_fee", "payment_method", "shipping_carrier", "state", "city", "district",
+                     "estimated_shipping_fee", "payment_method", "cod", "shipping_carrier", "state", "city", "district",
                      "item_weight"]},
     "tiktok": {
         "required": ["order_id", "seller_sku", "quantity", "order_status", "created_time", "item_original_price",
@@ -46,7 +46,7 @@ FIELDS = {
         "optional": ["order_line_id", "product_name", "shop_id", "shop_name", "updated_time", "paid_time",
                      "shipped_time", "completed_time", "cancelled_time", "item_cancel_reason", "item_sale_price",
                      "seller_discount", "platform_discount", "shipping_fee", "original_shipping_fee", "tax_amount",
-                     "payment_method", "shipping_provider", "region_state", "city_town", "district"]},
+                     "payment_method", "is_cod", "shipping_provider", "region_state", "city_town", "district"]},
     "inventory": {
         "required": ["sku", "stock_on_hand", "loaded_at"],
         "optional": ["product_name", "category", "safety_stock", "reorder_point", "lead_time_days",

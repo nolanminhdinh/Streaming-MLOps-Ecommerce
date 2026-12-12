@@ -15,27 +15,19 @@ from __future__ import annotations
 
 import logging
 import math
-import os
 from datetime import date, datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
 from typing import Any, Dict, List, Optional, Tuple
 
 try:
-    from serving.app.data_access import get_repository
+    from serving.app.data_access import business_today as _business_today, get_repository
     from serving.app.model_loader import get_model_manager
     from serving.app.schemas import ReorderAlertItem, ReorderAlertResponse
 except ImportError:
-    from app.data_access import get_repository
+    from app.data_access import business_today as _business_today, get_repository
     from app.model_loader import get_model_manager
     from app.schemas import ReorderAlertItem, ReorderAlertResponse
 
 logger = logging.getLogger("mlops.serving.inventory")
-BUSINESS_TZ = os.getenv("BUSINESS_TZ", "Asia/Ho_Chi_Minh")
-
-
-def _business_today() -> date:
-    """Lấy ngày nghiệp vụ thống nhất với ETL và partition Data Lake."""
-    return datetime.now(ZoneInfo(BUSINESS_TZ)).date()
 
 # Bảng tra Z-Score theo Service Level chuẩn trong Logistics & Supply Chain
 SERVICE_LEVEL_Z_TABLE = {

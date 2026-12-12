@@ -85,7 +85,7 @@ class DemandPredictResponse(BaseModel):
 
 class BatchDemandPredictRequest(BaseModel):
     """Yêu cầu dự báo hàng loạt theo danh sách SKU."""
-    requests: List[DemandPredictRequest] = Field(..., description="Danh sách các SKU cần dự báo")
+    requests: List[DemandPredictRequest] = Field(..., max_length=200, description="Danh sách các SKU cần dự báo (tối đa 200)")
 
 
 class BatchDemandPredictResponse(BaseModel):

@@ -179,6 +179,17 @@
               }
             ]
           },
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "-1": {
+                  "text": "Chưa kiểm tra",
+                  "color": "gray"
+                }
+              }
+            }
+          ],
           "unit": "percentunit"
         }
       },

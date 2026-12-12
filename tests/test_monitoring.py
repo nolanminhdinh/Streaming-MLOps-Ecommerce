@@ -207,6 +207,21 @@ class TestPrometheusMetricsExposition(unittest.TestCase):
         self.assertIn("ecommerce_model_info", content)
         self.assertIn("ecommerce_data_drift_ratio", content)
 
+    def test_missing_drift_report_is_not_reported_as_zero_drift(self):
+        """Chưa có hoặc hỏng báo cáo drift phải khác với 'không có drift'."""
+        from unittest import mock
+        from serving.app import main
+        with mock.patch.object(main.os.path, "exists", return_value=False):
+            self.assertIsNone(main._read_drift_ratio())
+        for content, expected in (("{}", None), ("hỏng", None), ('{"drift_share": 0}', 0.0), ('{"drift_share": 0.875}', 0.875)):
+            with mock.patch.object(main.os.path, "exists", return_value=True), \
+                    mock.patch("builtins.open", mock.mock_open(read_data=content)):
+                self.assertEqual(main._read_drift_ratio(), expected)
+        with mock.patch.object(main, "_read_drift_ratio", return_value=None):
+            res = get_metrics(format=None)
+            content = res.body.decode("utf-8") if hasattr(res, "body") else str(res)
+            self.assertIn("ecommerce_data_drift_ratio -1.0", content)
+
     def test_metrics_json_format(self):
         """Kiểm tra endpoint /metrics xuất đúng định dạng JSON khi yêu cầu format=json."""
         res = get_metrics(format="json")

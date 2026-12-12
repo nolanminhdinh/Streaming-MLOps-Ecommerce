@@ -70,6 +70,27 @@ Không dùng `docker compose down -v` để xử lý sự cố.
 Container NiFi đang tồn tại từ cấu hình cũ có thể vẫn chạy. Chỉ dừng nó bằng
 `docker stop nifi` nếu có; Compose mặc định không tự dừng container ngoài cấu hình.
 
+## Sao lưu và khôi phục PostgreSQL
+
+```powershell
+python scripts/backup_warehouse.py            # sao lưu kho và danh mục MLflow vào backups/ (không đưa lên Git)
+python scripts/backup_warehouse.py --verify   # thêm bước khôi phục thử vào CSDL tạm, so số dòng, rồi xóa CSDL tạm
+```
+
+Chạy được khi hệ thống đang hoạt động. Bản sao không gồm tệp trong MinIO (tệp thô và tệp mô hình).
+
+Để khôi phục, dừng các tiến trình đang đọc, ghi rồi nạp vào một CSDL mới, kiểm tra xong mới đổi tên thay CSDL cũ:
+
+```powershell
+docker compose --profile demo stop pipeline-worker batch-forecaster fastapi portal demo-web mlflow
+docker cp backups/<tên tệp>.dump postgres:/tmp/khoi-phuc.dump
+docker exec postgres createdb -U ecom ecom_warehouse_moi
+docker exec postgres pg_restore -U ecom -d ecom_warehouse_moi --no-owner --exit-on-error /tmp/khoi-phuc.dump
+docker exec postgres psql -U ecom -d ecom_warehouse_moi -c "SELECT COUNT(*) FROM fact_orders"
+docker exec postgres psql -U ecom -d postgres -c "ALTER DATABASE ecom_warehouse RENAME TO ecom_warehouse_cu" -c "ALTER DATABASE ecom_warehouse_moi RENAME TO ecom_warehouse"
+docker compose --profile demo up -d
+```
+
 ## Xử lý các tình huống lỗi
 
 | Tình huống | Hành vi và cách xử lý |

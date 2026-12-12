@@ -110,8 +110,17 @@ INSERT INTO mart.dim_order_status VALUES
     (7, 'COMPLETED', 'Hoàn tất', 5, TRUE),
     (8, 'IN_CANCEL', 'Hủy', 6, FALSE),
     (9, 'CANCELLED', 'Hủy', 6, TRUE),
-    (10, 'TO_RETURN', 'Hoàn trả', 7, FALSE)
-ON CONFLICT (status_key) DO NOTHING;
+    (10, 'TO_RETURN', 'Hoàn trả', 7, FALSE),
+    (11, 'PROCESSED', 'Đang xử lý', 2, FALSE),             -- Shopee: đã sắp xếp vận chuyển, chờ lấy hàng
+    (12, 'IN_TRANSIT', 'Đang giao', 3, FALSE),
+    (13, 'TO_CONFIRM_RECEIVE', 'Đã giao', 4, FALSE),       -- Shopee: đã giao, chờ người mua xác nhận
+    (14, 'CANCEL_REQUESTED', 'Hủy', 6, FALSE)
+ON CONFLICT DO NOTHING;
+-- Kho từng gặp các trạng thái này trước khi có tên ở trên thì mart.refresh() đã tự xếp chúng vào 'Khác'.
+UPDATE mart.dim_order_status d SET status_group = v.status_group, funnel_order = v.funnel_order
+FROM (VALUES ('PROCESSED', 'Đang xử lý', 2), ('IN_TRANSIT', 'Đang giao', 3),
+             ('TO_CONFIRM_RECEIVE', 'Đã giao', 4), ('CANCEL_REQUESTED', 'Hủy', 6)) AS v(order_status, status_group, funnel_order)
+WHERE d.order_status = v.order_status AND d.status_group = 'Khác';
 
 CREATE TABLE IF NOT EXISTS mart.dim_model (
     model_key             INTEGER PRIMARY KEY,

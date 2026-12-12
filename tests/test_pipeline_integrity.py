@@ -11,6 +11,7 @@ from minio.error import S3Error
 
 from warehouse.etl import extract as extraction
 from monitoring.evidently import trigger_retraining as retraining
+from serving.app import data_access
 from serving.app.data_access import WarehouseRepository
 
 
@@ -95,7 +96,8 @@ def test_registration_cannot_change_deployment_fingerprints(tmp_path):
     reload.assert_not_called()
 
 
-def test_forecast_audit_persists_source_and_canonical_fingerprints():
+def test_forecast_audit_persists_source_and_canonical_fingerprints(monkeypatch):
+    monkeypatch.setattr(data_access, "business_today", lambda: date(2026, 7, 2))
     repo = WarehouseRepository(enabled=True)
     connection = mock.Mock()
     connection.execute.return_value.rowcount = 1
@@ -107,6 +109,18 @@ def test_forecast_audit_persists_source_and_canonical_fingerprints():
     rows = connection.execute.call_args.args[1]
     assert rows[0]["data_origin"] == "public_anonymized_historical_csv"
     assert json.loads(rows[0]["source_datasets"]) == ["file-a", "file-b"]
+
+
+def test_forecast_for_a_past_day_is_not_recorded(monkeypatch):
+    """Thử dự báo cho ngày đã qua không được lưu như dự báo thật, kể cả khi lịch sử kho dừng trước ngày đó."""
+    monkeypatch.setattr(data_access, "business_today", lambda: date(2026, 7, 5))
+    repo, connection, engine = WarehouseRepository(enabled=True), mock.Mock(), mock.MagicMock()
+    connection.execute.return_value.rowcount = 1
+    engine.begin.return_value.__enter__.return_value = connection
+    items = [{"date": f"2026-07-0{day}", "predicted_quantity": 3} for day in (2, 4, 5, 6)]
+    with mock.patch.object(repo, "available", return_value=True), mock.patch.object(repo, "_get_engine", return_value=engine):
+        repo.record_served_forecasts("A", items, "naive", "2", "mlflow_registry", "warehouse", "2026-07-01", data_origin="warehouse_live")
+    assert [str(row["target_date"]) for row in connection.execute.call_args.args[1]] == ["2026-07-05", "2026-07-06"]
 
 
 def test_forecast_without_source_is_not_written():

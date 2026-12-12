@@ -122,6 +122,17 @@ def _present_text(value):
     return text_value or None
 
 
+COD_METHODS = {"cod", "cash on delivery", "thanh toán khi nhận hàng"}
+
+
+def _is_cod(flag, payment_method) -> bool:
+    """Đơn thu tiền khi giao: theo cờ của sàn (`cod` ở Shopee, `is_cod` ở TikTok Shop) hoặc tên phương thức thanh toán.
+
+    Bộ kiểm định cần cờ này vì đơn COD giao trước, thu tiền sau."""
+    return ((_present_text(flag) or "").lower() in {"true", "1", "1.0", "t"}
+            or (_present_text(payment_method) or "").lower() in COD_METHODS)
+
+
 def _unify_shopee_row(row: dict | pd.Series) -> dict:
     """Chuyển 1 row Shopee → schema chung."""
     return {
@@ -153,6 +164,7 @@ def _unify_shopee_row(row: dict | pd.Series) -> dict:
         "original_shipping": row.get("estimated_shipping_fee", 0),
         "tax_amount": 0,  # Shopee không tách thuế riêng
         "payment_method": row.get("payment_method"),
+        "is_cod": _is_cod(row.get("cod"), row.get("payment_method")),
         "carrier_name": row.get("shipping_carrier"),
         "shipping_carrier": row.get("shipping_carrier"),
         "state": row.get("state"),
@@ -205,6 +217,7 @@ def _unify_tiktok_row(row: dict | pd.Series) -> dict:
         "original_shipping": row.get("original_shipping_fee", 0),
         "tax_amount": row.get("tax_amount", 0),
         "payment_method": row.get("payment_method"),
+        "is_cod": _is_cod(row.get("is_cod"), row.get("payment_method")),
         "carrier_name": row.get("shipping_provider"),
         "shipping_carrier": row.get("shipping_provider"),
         "state": row.get("region_state"),

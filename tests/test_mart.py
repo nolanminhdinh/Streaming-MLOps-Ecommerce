@@ -90,6 +90,27 @@ def test_mart_reconciles_with_integration_layer(mart_conn):
 
 
 @pg
+def test_forecast_skipped_by_an_earlier_refresh_is_loaded_later(mart_conn):
+    """Hồi quy 13/12/2026: dự báo ghi song song với một lượt làm mới bị mốc forecast_id vượt qua, mart thiếu 1.204 dòng."""
+    conn, text, refresh = mart_conn
+    key = scalar(conn, text, "SELECT MIN(forecast_key) FROM mart.fact_demand_forecast")
+    conn.execute(text("DELETE FROM mart.fact_demand_forecast WHERE forecast_key = :k"), {"k": key})
+    refresh(conn)
+    assert scalar(conn, text, "SELECT COUNT(*) FROM mart.fact_demand_forecast WHERE forecast_key = :k", k=key) == 1
+
+
+@pg
+def test_every_accepted_status_has_a_business_group(mart_conn):
+    from warehouse.etl.data_validation import DataValidator
+    conn, text, _ = mart_conn
+    named = set(conn.execute(text("SELECT order_status FROM mart.dim_order_status WHERE status_group <> 'Khác'")).scalars())
+    assert DataValidator.VALID_STATUSES <= named
+    # Power BI sắp status_group theo funnel_order nên mỗi nhóm chỉ được có một thứ tự.
+    assert scalar(conn, text, """SELECT COUNT(*) FROM (SELECT status_group FROM mart.dim_order_status
+                                 GROUP BY 1 HAVING COUNT(DISTINCT funnel_order) > 1) g""") == 0
+
+
+@pg
 def test_date_dimension_is_contiguous_with_yyyymmdd_keys(mart_conn):
     conn, text, _ = mart_conn
     assert scalar(conn, text, "SELECT MAX(full_date) - MIN(full_date) + 1 = COUNT(*) FROM mart.dim_date")

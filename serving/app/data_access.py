@@ -18,10 +18,18 @@ import json
 import os
 import threading
 import time
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo
 
 logger = logging.getLogger("mlops.serving.data_access")
+BUSINESS_TZ = os.getenv("BUSINESS_TZ", "Asia/Ho_Chi_Minh")
+
+
+def business_today() -> date:
+    """Ngày nghiệp vụ thống nhất với ETL và partition Data Lake."""
+    return datetime.now(ZoneInfo(BUSINESS_TZ)).date()
+
 
 DB_RETRY_SECONDS = float(os.getenv("SERVING_DB_RETRY_SECONDS", "30"))
 CACHE_TTL_SECONDS = float(os.getenv("SERVING_CACHE_TTL_SECONDS", "60"))
@@ -308,8 +316,8 @@ class WarehouseRepository:
         """Lưu dự báo ML đã phát ra để đối chiếu với nhu cầu thực tế sau này.
 
         Không ghi dự báo heuristic/demo hoặc dự báo không có lịch sử trong warehouse.
-        Ngày mục tiêu phải sau ngày cuối của lịch sử đầu vào để tránh ghi nhận dự báo
-        hồi cứu như một kết quả forecast thật.
+        Ngày mục tiêu phải sau ngày cuối của lịch sử đầu vào và chưa trôi qua (giờ Việt Nam),
+        để không ghi nhận dự báo hồi cứu như một kết quả forecast thật.
         """
         if (
             not self.enabled
@@ -322,11 +330,11 @@ class WarehouseRepository:
             return 0
 
         try:
-            history_end_date = date.fromisoformat(str(history_end)[:10])
+            history_end_date, today = date.fromisoformat(str(history_end)[:10]), business_today()
             rows = []
             for item in forecasts:
                 target_date = date.fromisoformat(str(item["date"])[:10])
-                if target_date <= history_end_date:
+                if target_date <= history_end_date or target_date < today:
                     continue
                 rows.append({
                     "sku": sku,

@@ -51,7 +51,8 @@ groups:
         annotations:
           summary: "P95 từ consumer đến hoàn tất mẻ ETL vượt 120 giây"
       - alert: EcommercePipelineBatchVolumeAnomaly
-        expr: ecommerce_pipeline_batch_volume_anomaly == 1 and ecommerce_pipeline_batch_volume_reference_batches >= 6
+        # Gauge giữ kết quả của mẻ gần nhất, nên chỉ báo khi mẻ đó mới xong trong 15 phút; luồng nghỉ thì tự tắt.
+        expr: ecommerce_pipeline_batch_volume_anomaly == 1 and ecommerce_pipeline_batch_volume_reference_batches >= 6 and ecommerce_pipeline_last_success_age_seconds < 900
         for: 1m
         labels:
           severity: warning

@@ -1,7 +1,7 @@
 """Dự báo theo lô 14 ngày cho mọi SKU đang hoạt động, lưu vào Fact_Forecast_Predictions qua API serving.
 
-Chạy khi có ngày mới được xác nhận đủ dữ liệu (history_end của /ready đổi) hoặc model đổi phiên bản;
-nếu không có gì đổi thì bỏ qua. Gọi POST /predict/batch (có khoảng tin cậy) nên dùng đúng logic dự báo
+Chạy khi có ngày mới được xác nhận đủ dữ liệu (history_end của /ready đổi), model đổi phiên bản, hoặc sang ngày
+mới (để luôn có dự báo cho 14 ngày tới kể cả khi chưa có thêm lịch sử); nếu không có gì đổi thì bỏ qua. Gọi POST /predict/batch (có khoảng tin cậy) nên dùng đúng logic dự báo
 và cơ chế lưu provenance của serving; serving chỉ lưu dự báo từ model thật trên lịch sử warehouse.
 SKU đang hoạt động: có đơn trong ACTIVE_DAYS ngày gần nhất, hoặc có snapshot tồn kho trong 7 ngày gần nhất.
 Lỗi ở job này không ảnh hưởng ingestion/ETL.
@@ -104,9 +104,10 @@ def run_once(force=False):
         return {"status": "SKIPPED_NOT_READY"}
     key = {"model_version": str(metadata.get("model_version") or metadata.get("version")), "history_end": ready.get("history_end")}
     previous = json.loads(STATE.read_text(encoding="utf-8")) if STATE.exists() else {}
-    if not force and {k: previous.get(k) for k in key} == key:
-        return {"status": "UP_TO_DATE", **key}
     today = datetime.now(BUSINESS_TZ).date()
+    current = {**key, "from_date": str(today)}
+    if not force and {k: previous.get(k) for k in current} == current:
+        return {"status": "UP_TO_DATE", **key}
     from_date, to_date = today, today + timedelta(days=HORIZON_DAYS - 1)
     engine = get_engine()
     try:

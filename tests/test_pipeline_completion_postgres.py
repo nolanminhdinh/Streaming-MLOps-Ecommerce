@@ -107,3 +107,23 @@ def test_real_postgres_lock_excludes_overlapping_jobs(isolated_warehouse,case_da
     with pipeline_lock(engine):observations.append("next_job_acquired_after_release")
     case_data("real-session-lock",inputs={"concurrent_jobs":2},expected=["second_job_blocked","next_job_acquired_after_release"],actual=observations)
     assert observations==["second_job_blocked","next_job_acquired_after_release"]
+
+
+def test_missing_optional_fields_never_overwrite_known_dimension_values(isolated_warehouse):
+    """Hồi quy 13/12/2026: tệp không có cột tên sản phẩm từng ghi đè tên thật bằng mã SKU; đơn TikTok Shop ghi đè khối lượng."""
+    facade, conn, _ = isolated_warehouse
+
+    def product():
+        return tuple(conn.execute(text("SELECT product_name, weight_kg::float, unit_cost::float FROM Dim_Products WHERE sku = 'OMO'")).one())
+
+    full = event(order_sn="DIM-1", item_sku="OMO", item_name="Bột giặt", item_weight=6, shop_id="S1", shop_name="Shop A")
+    missing = {**full, "order_sn": "DIM-2", "item_name": None, "item_weight": None, "shop_name": " "}
+    loader.load(normalized([missing]), engine=facade)
+    assert product()[:2] == ("OMO", 0.1)          # SKU mới mà thiếu tên: tạm dùng mã
+    loader.load(normalized([missing, full]), engine=facade)
+    assert product()[:2] == ("Bột giặt", 6.0)     # cùng lô: dòng thiếu không che dòng có
+    loader.load(normalized([{**missing, "order_sn": "DIM-3"}]), engine=facade)
+    assert product()[:2] == ("Bột giặt", 6.0)     # thiếu thì giữ giá trị đang có
+    loader.load(normalized([{**full, "order_sn": "DIM-4", "item_name": "Bột giặt 6kg"}]), engine=facade)
+    assert product()[0] == "Bột giặt 6kg"         # có tên mới thì vẫn cập nhật
+    assert conn.execute(text("SELECT shop_name FROM Dim_Shops WHERE shop_id = 'S1'")).scalar_one() == "Shop A"

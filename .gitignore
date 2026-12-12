@@ -28,6 +28,9 @@ postgres-data/
 grafana-data/
 prometheus-data/
 
+# Bản sao lưu kho dữ liệu (scripts/backup_warehouse.py)
+backups/
+
 # Power BI
 *.pbix.bak
 

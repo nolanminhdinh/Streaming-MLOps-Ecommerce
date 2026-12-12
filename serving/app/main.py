@@ -27,7 +27,7 @@ except ImportError:
     from app.pipeline_status import read_pipeline_status
 
 try:
-    from serving.app.data_access import get_repository
+    from serving.app.data_access import business_today, get_repository
     from serving.app.inventory_service import get_inventory_service
     from serving.app.model_loader import get_model_manager
     from serving.app.schemas import (
@@ -43,7 +43,7 @@ try:
         ReorderAlertResponse,
     )
 except ImportError:
-    from app.data_access import get_repository
+    from app.data_access import business_today, get_repository
     from app.inventory_service import get_inventory_service
     from app.model_loader import get_model_manager
     from app.schemas import (
@@ -146,7 +146,7 @@ PIPELINE_GAUGES = {key: Gauge("ecommerce_pipeline_"+key, description, registry=R
     "batch_volume_reference_batches":"Nonempty batches in the reference, capped at twelve"
 }.items()}
 DATA_DRIFT_RATIO = Gauge(
-    "ecommerce_data_drift_ratio", "Share of input features detected with statistical drift",
+    "ecommerce_data_drift_ratio", "Share of input features detected with statistical drift; -1 when no drift report is available",
     registry=REGISTRY,
 )
 TRAINING_DATA_SUFFICIENT = Gauge(
@@ -292,7 +292,7 @@ def readiness_check() -> Dict[str, Any]:
         "history_end": last_order_date.isoformat() if last_order_date else None,
         "history_data_origin": data_origin or "unverified_warehouse",
     }
-    age_days = max(0, (datetime.now(timezone.utc).date() - last_order_date).days) if last_order_date else None
+    age_days = max(0, (business_today() - last_order_date).days) if last_order_date else None
     payload["history_age_days"] = age_days
     payload["history_stale"] = age_days is not None and age_days > int(os.getenv("HISTORY_MAX_AGE_DAYS", "7"))
     HISTORY_AGE_DAYS.set(age_days if age_days is not None else -1)
@@ -522,17 +522,18 @@ def _get_cached_alert_summary(inv_service):
     return _ALERT_CACHE["summary"]
 
 
-def _read_drift_ratio() -> float:
+def _read_drift_ratio() -> Optional[float]:
+    """Tỷ lệ đặc trưng drift của lần kiểm tra gần nhất; None khi chưa có báo cáo (khác với 0 = không có drift)."""
     drift_file = os.path.join(
         os.path.dirname(__file__), "..", "..", "data", "monitoring_reports", "drift_summary.json"
     )
     if os.path.exists(drift_file):
         try:
             with open(drift_file, "r", encoding="utf-8") as f:
-                return float(json.load(f).get("drift_share", 0.0))
+                return float(json.load(f)["drift_share"])
         except Exception as e:
-            logger.warning("Không đọc được drift_summary.json: %s", e)
-    return 0.0
+            logger.warning("Không đọc được drift_summary.json: %r", e)
+    return None
 
 
 def _refresh_training_gauges() -> Dict[str, Any]:
@@ -584,7 +585,7 @@ def _refresh_gauges() -> Dict[str, Any]:
         source=manager.model_source,
     ).set(1)
     MODEL_READY.set(1 if manager.has_model else 0)
-    DATA_DRIFT_RATIO.set(drift_ratio)
+    DATA_DRIFT_RATIO.set(-1 if drift_ratio is None else drift_ratio)
     readiness_check()
     pipeline_status = get_pipeline_status()
     PIPELINE_READY.set(1 if pipeline_status["ready"] else 0)

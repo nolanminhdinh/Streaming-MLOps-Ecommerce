@@ -1,7 +1,7 @@
 -- mart.refresh(p_full) — làm mới star schema mart từ kho tích hợp public (16/11/2026).
 --
--- Gia tăng (mặc định): fact theo mốc public.*.loaded_at / forecast_id đã xử lý, chồng lấn 10 phút để
--- không sót giao dịch ghi muộn; dimension upsert toàn bộ (nhỏ). Đầy đủ (p_full = TRUE): nạp lại mọi
+-- Gia tăng (mặc định): fact bán hàng và tồn kho theo mốc public.*.loaded_at, chồng lấn 10 phút để không
+-- sót giao dịch ghi muộn; dự báo thì thêm mọi dòng mart chưa có; dimension upsert toàn bộ (nhỏ). Đầy đủ (p_full = TRUE): nạp lại mọi
 -- fact trừ fact_replenishment_daily (lịch sử đề xuất không tái tạo được). Dùng full sau các migration
 -- sửa dữ liệu không đổi loaded_at (ví dụ gom shop).
 -- Đề xuất đặt hàng: chỉ ghi đè dòng của ngày hôm nay (giờ Việt Nam); ngày trước giữ nguyên.
@@ -19,7 +19,6 @@ DECLARE
     v_full         BOOLEAN := p_full;
     v_sales_since  TIMESTAMP;
     v_inv_since    TIMESTAMP;
-    v_fc_since     BIGINT;
     v_start_date   DATE;
     v_end_date     DATE;
     v_rows         INTEGER;
@@ -33,11 +32,10 @@ BEGIN
     END IF;
     IF v_full THEN
         TRUNCATE mart.fact_sales_line, mart.fact_sales_order, mart.fact_inventory_daily, mart.fact_demand_forecast;
-        v_sales_since := '-infinity'; v_inv_since := '-infinity'; v_fc_since := -1;
+        v_sales_since := '-infinity'; v_inv_since := '-infinity';
     ELSE
         v_sales_since := (SELECT value::TIMESTAMP FROM mart.refresh_state WHERE name = 'sales_loaded_at') - INTERVAL '10 minutes';
         v_inv_since := COALESCE((SELECT value::TIMESTAMP FROM mart.refresh_state WHERE name = 'inventory_loaded_at'), '-infinity'::TIMESTAMP) - INTERVAL '10 minutes';
-        v_fc_since := COALESCE((SELECT value::BIGINT FROM mart.refresh_state WHERE name = 'forecast_id'), -1);
     END IF;
 
     -- ── dim_date: liên tục, phủ mọi ngày fact dùng tới ──
@@ -246,7 +244,9 @@ BEGIN
     WHERE mart.fact_inventory_daily.source_loaded_at IS DISTINCT FROM EXCLUDED.source_loaded_at;
     GET DIAGNOSTICS v_rows = ROW_COUNT; v_stats := v_stats || jsonb_build_object('fact_inventory_daily', v_rows);
 
-    -- ── fact_demand_forecast: thêm dự báo mới (bảng nguồn chỉ thêm, không sửa) ──
+    -- ── fact_demand_forecast: thêm dự báo mart chưa có (bảng nguồn chỉ thêm, không sửa) ──
+    -- So trực tiếp hai bảng thay vì nhớ forecast_id lớn nhất: batch-forecaster ghi song song với lượt làm mới,
+    -- nên mốc đọc ở cuối hàm có thể vượt qua những dòng mà câu lệnh này chưa thấy (mất 1.204 dòng, 23/11/2026).
     INSERT INTO mart.fact_demand_forecast (forecast_key, product_key, target_date_key, issued_date_key, model_key,
         horizon_days, predicted_quantity, lower_bound, upper_bound, forecast_generated_at)
     SELECT fp.forecast_id, fp.product_key, mart.date_key(fp.target_date),
@@ -257,7 +257,7 @@ BEGIN
     FROM public.Fact_Forecast_Predictions fp
     LEFT JOIN mart.dim_model dm ON dm.model_name = fp.model_name AND dm.model_version = fp.model_version
                                AND dm.training_data_origin = fp.data_origin
-    WHERE fp.forecast_id > v_fc_since
+    WHERE NOT EXISTS (SELECT 1 FROM mart.fact_demand_forecast fd WHERE fd.forecast_key = fp.forecast_id)
     ON CONFLICT (forecast_key) DO NOTHING;
     GET DIAGNOSTICS v_rows = ROW_COUNT; v_stats := v_stats || jsonb_build_object('fact_demand_forecast', v_rows);
 
@@ -313,11 +313,11 @@ BEGIN
         reason = EXCLUDED.reason, refreshed_at = NOW();
     GET DIAGNOSTICS v_rows = ROW_COUNT; v_stats := v_stats || jsonb_build_object('fact_replenishment_today', v_rows);
 
-    -- ── mốc gia tăng ──
+    -- ── mốc gia tăng (forecast_id chỉ để theo dõi, không dùng để lọc) ──
     INSERT INTO mart.refresh_state VALUES
         ('sales_loaded_at', COALESCE((SELECT MAX(loaded_at) FROM public.Fact_Orders), '1900-01-01')::TEXT),
         ('inventory_loaded_at', COALESCE((SELECT MAX(loaded_at) FROM public.Fact_Inventory_Daily), '1900-01-01')::TEXT),
-        ('forecast_id', COALESCE((SELECT MAX(forecast_id) FROM public.Fact_Forecast_Predictions), -1)::TEXT)
+        ('forecast_id', COALESCE((SELECT MAX(forecast_key) FROM mart.fact_demand_forecast), -1)::TEXT)
     ON CONFLICT (name) DO UPDATE SET value = EXCLUDED.value;
 
     v_stats := v_stats || jsonb_build_object('mode', CASE WHEN v_full THEN 'full' ELSE 'incremental' END,

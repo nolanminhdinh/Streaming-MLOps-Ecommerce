@@ -160,6 +160,11 @@ class TestFastAPIServing(unittest.TestCase):
             self.skipTest("Cần cài đặt fastapi và httpx để test API client qua TestClient")
         self.client = TestClient(app)
 
+    def test_batch_size_is_limited(self):
+        """Một yêu cầu quá lớn phải bị từ chối trước khi dự báo, không chiếm API."""
+        item = {"sku": "A", "from_date": "2026-12-13", "to_date": "2026-12-13"}
+        self.assertEqual(self.client.post("/predict/batch", json={"requests": [item] * 201}).status_code, 422)
+
     def test_health_endpoint(self):
         """Kiểm tra endpoint GET /health."""
         response = self.client.get("/health")

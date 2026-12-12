@@ -82,8 +82,9 @@ services:
       - ecom-net
 
   # --- Data Lake ---
+  # Cố định đúng bản đang chạy (RELEASE.2026-09-22, trước đây gắn nhãn minio:latest trên máy) để dựng lại không tự đổi phiên bản.
   minio:
-    image: minio/minio:latest
+    image: cgr.dev/chainguard/minio@sha256:4692462f35d97d7e82c30371d82f057703c5d9489bcae726010594c812f2d285
     container_name: minio
     restart: unless-stopped
     command: server /data --console-address ":9001"
@@ -105,7 +106,7 @@ services:
 
   # Service chạy một lần để tạo sẵn bucket lưu dữ liệu thô.
   minio-init:
-    image: minio/mc:latest
+    image: cgr.dev/chainguard/minio@sha256:4692462f35d97d7e82c30371d82f057703c5d9489bcae726010594c812f2d285   # ảnh này có sẵn lệnh mc
     container_name: minio-init
     depends_on:
       minio:
@@ -505,7 +506,7 @@ services:
       - ecom-net
 
   grafana:
-    image: grafana/grafana:11.0.0
+    image: grafana/grafana-oss:10.1.2
     container_name: grafana
     restart: unless-stopped
     healthcheck:

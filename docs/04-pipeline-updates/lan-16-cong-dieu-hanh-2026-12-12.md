@@ -45,8 +45,8 @@ thật lúc 14h37 ngày 12/12: v4 (Naive) → v5 (Trung bình trượt), nhật 
    tốt nhất với 58,22%. Hai lượt đo trên khoảng ngày khác nhau nên không so trực tiếp. Khi chạy lượt này, mô hình đang phục vụ là Naive v4; hiện là v5.
 2. **Đơn COD của Shopee bị cách ly.** Trong bộ mẫu 5.000 dòng, 1.926 dòng vướng `SHIP_TIME_BEFORE_PAY_TIME`. Bộ kiểm định có
    miễn trừ cho đơn COD theo cờ `is_cod`, nhưng bước hợp nhất schema không chuyển cờ này sang nên miễn trừ không có tác dụng.
-   Chưa sửa, vì đây là quy tắc kiểm định của pipeline.
-3. **Trạng thái `PROCESSED` và `TO_CONFIRM_RECEIVE`** có trong bộ mẫu Shopee nhưng chưa có trong danh mục trạng thái hợp lệ (26 dòng).
+   Đã sửa ở [lần 17](lan-17-sua-loi-sau-kiem-tra-he-thong-2026-12-13.md).
+3. **Trạng thái `PROCESSED` và `TO_CONFIRM_RECEIVE`** có trong bộ mẫu Shopee nhưng chưa có trong danh mục trạng thái hợp lệ (26 dòng). Đã sửa ở lần 17.
 4. **Tỷ lệ hủy 30 ngày cao bất thường** do ngày 22/11 có thử tải cao điểm: 14.861 đơn, 82,4% bị hủy vì hết tồn mô phỏng.
 
 ## 5. Minh bạch sử dụng AI

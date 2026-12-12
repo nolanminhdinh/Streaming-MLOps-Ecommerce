@@ -120,6 +120,36 @@ class TestETLPipeline(unittest.TestCase):
         self.assertEqual(row["carrier_name"], "J&T Express")
         self.assertEqual(row["shipping_carrier"], "J&T Express")
 
+    def _cod_order(self, platform, **extra):
+        """Đơn giao trước, thu tiền sau: thời điểm giao sớm hơn thời điểm thanh toán 2 ngày."""
+        common = {"_platform": platform, "order_status": "COMPLETED", "quantity": 1, "shipped_time": "2026-09-25T09:00:00",
+                  "completed_time": "2026-09-27T15:00:00"}
+        if platform == "shopee":
+            return {**common, "order_sn": "S1", "item_sku": "A", "create_time": "2026-09-24T10:00:00", "pay_time": "2026-09-27T15:00:00",
+                    "original_price": 1000, "total_order_value": 1000, "buyer_total_amount": 1000, **extra}
+        return {**common, "order_id": "T1", "seller_sku": "B", "created_time": "2026-09-24T10:00:00", "paid_time": "2026-09-27T15:00:00",
+                "item_original_price": 1000, "sub_total": 1000, "total_amount": 1000, **extra}
+
+    def _reasons(self, rows):
+        """Chạy đúng chuỗi của pipeline: hợp nhất schema → chuẩn hóa → kiểm định, trên một lô trộn hai sàn."""
+        _, quarantine, _ = self.validator.validate(clean_data(unify_schema(pd.DataFrame(rows)), preserve_invalid=True))
+        return dict(zip(quarantine["order_id"], quarantine["rejection_reasons"])) if len(quarantine) else {}
+
+    def test_cod_order_shipped_before_payment_is_valid(self):
+        """Hồi quy 13/12/2026: cờ COD bị rơi khi hợp nhất schema nên 1.924/5.000 dòng mẫu Shopee bị cách ly nhầm."""
+        for flag in ({"cod": "true"}, {"cod": True}, {"payment_method": "Cash on Delivery"}, {"payment_method": "COD"}):
+            self.assertEqual(self._reasons([self._cod_order("shopee", **flag), self._cod_order("tiktok", is_cod="True")]), {}, flag)
+
+    def test_prepaid_order_shipped_before_payment_is_still_quarantined(self):
+        for flag in ({}, {"cod": "False"}, {"cod": None, "payment_method": "VNPay"}):
+            reasons = self._reasons([self._cod_order("shopee", **flag), self._cod_order("tiktok", is_cod=None)])
+            self.assertEqual(reasons, {"S1": "SHIP_TIME_BEFORE_PAY_TIME", "T1": "SHIP_TIME_BEFORE_PAY_TIME"}, flag)
+
+    def test_shopee_lifecycle_statuses_are_accepted(self):
+        for status in ("PROCESSED", "TO_CONFIRM_RECEIVE"):
+            self.assertEqual(self._reasons([self._cod_order("shopee", cod="true", order_status=status)]), {}, status)
+        self.assertIn("INVALID_ORDER_STATUS", self._reasons([self._cod_order("shopee", cod="true", order_status="LA")])["S1"])
+
     def test_clean_data_deduplication(self):
         """Kiểm tra loại bỏ trùng lặp (order_id, sku)."""
         df = pd.DataFrame([

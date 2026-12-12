@@ -159,3 +159,48 @@ def test_invalid_alert_does_not_create_journal(payload,tmp_path,monkeypatch,case
     with pytest.raises(ValueError):receiver.append_event(payload)
     case_data("invalid-alert",inputs=payload,expected={"journal_created":False},actual={"journal_created":path.exists()})
     assert not path.exists()
+
+
+def forecast_run(monkeypatch, tmp_path, now, state):
+    """Chạy run_once với API, kho và đồng hồ giả; trả về (kết quả, danh sách yêu cầu dự báo đã gửi)."""
+    from datetime import datetime
+    from scripts import run_batch_forecast as job
+    sent = []
+
+    class Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return datetime.fromisoformat(now).replace(tzinfo=tz)
+
+    def api(path, body=None, timeout=300):
+        if path == "/ready":
+            return {"status": "ready", "history_end": "2026-11-29"}
+        if path == "/model/metadata":
+            return {"version": "5"}
+        sent.extend(body["requests"])
+        return {"results": [{"model_source": "mlflow_registry"} for _ in body["requests"]]}
+
+    class Engine:
+        def dispose(self): pass
+        def begin(self): raise RuntimeError("không có kho trong test")
+
+    monkeypatch.setattr(job, "STATE", tmp_path / "batch_state.json")
+    monkeypatch.setattr(job, "datetime", Clock)
+    monkeypatch.setattr(job, "http_json", api)
+    monkeypatch.setattr(job, "get_engine", Engine)
+    monkeypatch.setattr(job, "active_skus", lambda engine, today: ["A"])
+    monkeypatch.setattr(job, "record_snapshot", lambda *args: None)
+    if state is not None:
+        job.STATE.write_text(json.dumps(state), encoding="utf-8")
+    return job.run_once(), sent
+
+
+def test_batch_forecast_rolls_forward_every_day(monkeypatch, tmp_path):
+    """Hồi quy 13/12/2026: lịch sử không đổi nhiều ngày thì dự báo cũng không được gia hạn và sẽ hết hẳn."""
+    first, sent = forecast_run(monkeypatch, tmp_path, "2026-12-12T09:00:00", None)
+    assert first["status"] == "SUCCESS" and (sent[0]["from_date"], sent[0]["to_date"]) == ("2026-12-12", "2026-12-25")
+    state = json.loads((tmp_path / "batch_state.json").read_text(encoding="utf-8"))
+    again, sent = forecast_run(monkeypatch, tmp_path, "2026-12-12T21:00:00", state)
+    assert again["status"] == "UP_TO_DATE" and not sent
+    later, sent = forecast_run(monkeypatch, tmp_path, "2026-12-13T00:05:00", state)
+    assert later["status"] == "SUCCESS" and (sent[0]["from_date"], sent[0]["to_date"]) == ("2026-12-13", "2026-12-26")

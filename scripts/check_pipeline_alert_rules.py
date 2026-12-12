@@ -38,8 +38,9 @@ CASES=[
     ("idle-is-not-backlog","EcommercePipelineBacklogTooOld",{"pending_objects":0,"oldest_pending_seconds":999},False,""),
     ("measured-batch-slow","EcommercePipelineBatchSlow",{"latency_measured_rows":8,"ingest_to_warehouse_p95_seconds":121},True,"P95 từ consumer đến hoàn tất mẻ ETL vượt 120 giây"),
     ("legacy-unmeasured-not-zero-latency","EcommercePipelineBatchSlow",{"latency_measured_rows":0,"ingest_to_warehouse_p95_seconds":-1},False,""),
-    ("volume-reference-ready","EcommercePipelineBatchVolumeAnomaly",{"batch_volume_anomaly":1,"batch_volume_reference_batches":6},True,"Khối lượng mẻ ETL lệch khỏi mức tham chiếu"),
-    ("volume-reference-warming-up","EcommercePipelineBatchVolumeAnomaly",{"batch_volume_anomaly":1,"batch_volume_reference_batches":5},False,"")
+    ("volume-reference-ready","EcommercePipelineBatchVolumeAnomaly",{"batch_volume_anomaly":1,"batch_volume_reference_batches":6,"last_success_age_seconds":60},True,"Khối lượng mẻ ETL lệch khỏi mức tham chiếu"),
+    ("volume-reference-warming-up","EcommercePipelineBatchVolumeAnomaly",{"batch_volume_anomaly":1,"batch_volume_reference_batches":5,"last_success_age_seconds":60},False,""),
+    ("volume-old-batch-clears","EcommercePipelineBatchVolumeAnomaly",{"batch_volume_anomaly":1,"batch_volume_reference_batches":6,"last_success_age_seconds":901},False,"")
 ]
 results=[]
 for name,alert,metrics,firing,summary in CASES:

@@ -67,6 +67,7 @@ class DataValidator:
         "UNPAID", "READY_TO_SHIP", "SHIPPED", "COMPLETED", "CANCELLED",
         "IN_CANCEL", "TO_RETURN", "AWAITING_SHIPMENT", "AWAITING_COLLECTION",
         "DELIVERED", "IN_TRANSIT", "CANCEL_REQUESTED",
+        "PROCESSED", "TO_CONFIRM_RECEIVE",  # Shopee: chờ lấy hàng; đã giao, chờ người mua xác nhận
     }
 
     def __init__(

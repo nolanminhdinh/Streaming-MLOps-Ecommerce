@@ -56,16 +56,27 @@ def _clean_ts(val):
     except Exception:
         return None
 
+def _first_known(df: pd.DataFrame, keys: list, columns: list) -> pd.DataFrame:
+    """Một dòng cho mỗi khóa; mỗi cột lấy giá trị đầu tiên có thật trong lô, không để dòng thiếu che dòng có."""
+    known = df[keys + columns].dropna(subset=keys[:1]).copy()
+    for column in columns:
+        known[column] = known[column].map(lambda v: None if _clean_val(v) is None or not str(v).strip() else v).astype(object)
+    return known.groupby(keys, as_index=False, sort=False, dropna=False).first()
+
+
 def upsert_dim_products(engine, df: pd.DataFrame) -> dict:
-    """Upsert Dim_Products, trả về mapping sku → product_key."""
-    skus = df[["sku", "product_name", "category", "original_price", "weight_kg"]].dropna(subset=["sku"]).drop_duplicates(subset=["sku"])
+    """Upsert Dim_Products, trả về mapping sku → product_key.
+
+    Tên và khối lượng là trường tùy chọn (TikTok Shop không gửi khối lượng, tệp tải lên có thể thiếu cột tên):
+    thiếu thì giữ giá trị đang có, chỉ dùng giá trị mặc định khi SKU lần đầu xuất hiện."""
+    skus = _first_known(df, ["sku"], ["product_name", "category", "original_price", "weight_kg"])
     records = [
         {
             "sku": str(r.get("sku")),
-            "name": _clean_val(r.get("product_name"), str(r.get("sku"))),
+            "name": _clean_val(r.get("product_name")),
             "cat": _clean_val(r.get("category"), "Chung"),
             "cost": float(_clean_val(r.get("original_price"), 0.0)),
-            "weight": float(_clean_val(r.get("weight_kg"), 0.1)),
+            "weight": None if _clean_val(r.get("weight_kg")) is None else float(r["weight_kg"]),
         }
         for r in skus.to_dict(orient="records")
         if _clean_val(r.get("sku")) is not None
@@ -75,11 +86,11 @@ def upsert_dim_products(engine, df: pd.DataFrame) -> dict:
         if records:
             conn.execute(text("""
                 INSERT INTO Dim_Products (sku, product_name, category, unit_cost, weight_kg)
-                VALUES (:sku, :name, :cat, :cost, :weight)
+                VALUES (:sku, COALESCE(CAST(:name AS VARCHAR), :sku), :cat, :cost, COALESCE(CAST(:weight AS NUMERIC), 0.1))
                 ON CONFLICT (sku) DO UPDATE SET
-                    product_name = EXCLUDED.product_name,
+                    product_name = COALESCE(CAST(:name AS VARCHAR), Dim_Products.product_name),
                     unit_cost = EXCLUDED.unit_cost,
-                    weight_kg = EXCLUDED.weight_kg,
+                    weight_kg = COALESCE(CAST(:weight AS NUMERIC), Dim_Products.weight_kg),
                     updated_at = NOW()
             """), records)
 
@@ -93,11 +104,11 @@ def upsert_dim_products(engine, df: pd.DataFrame) -> dict:
 
 def upsert_dim_shops(engine, df: pd.DataFrame) -> dict:
     """Upsert Dim_Shops, trả về mapping (shop_id, platform) → shop_key."""
-    shops = df[["shop_id", "shop_name", "platform"]].dropna(subset=["platform"]).drop_duplicates(subset=["shop_id", "platform"])
+    shops = _first_known(df, ["platform", "shop_id"], ["shop_name"])
     records = [
         {
             "sid": str(r.get("shop_id")) if _clean_val(r.get("shop_id")) is not None else "",
-            "name": _clean_val(r.get("shop_name"), "Shop"),
+            "name": _clean_val(r.get("shop_name")),
             "platform": str(r.get("platform")),
         }
         for r in shops.to_dict(orient="records")
@@ -107,9 +118,9 @@ def upsert_dim_shops(engine, df: pd.DataFrame) -> dict:
         if records:
             conn.execute(text("""
                 INSERT INTO Dim_Shops (shop_id, shop_name, platform)
-                VALUES (:sid, :name, :platform)
+                VALUES (:sid, COALESCE(CAST(:name AS VARCHAR), 'Shop'), :platform)
                 ON CONFLICT (shop_id, platform) DO UPDATE SET
-                    shop_name = EXCLUDED.shop_name
+                    shop_name = COALESCE(CAST(:name AS VARCHAR), Dim_Shops.shop_name)
             """), records)
 
         result = conn.execute(text("SELECT shop_id, platform, shop_key FROM Dim_Shops"))
