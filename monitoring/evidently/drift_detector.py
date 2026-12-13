@@ -408,9 +408,9 @@ class DriftDetector:
     </div>
 
     <div class="card">
-      <div class="card-header">KẾT LUẬN & HÀNH ĐỘNG ĐỀ XUẤT (CLOSED-LOOP RETRAINING)</div>
+      <div class="card-header">KẾT LUẬN & HÀNH ĐỘNG ĐỀ XUẤT</div>
       <div class="card-body">
-        {'<div class="alert alert-danger mb-0"><strong>CẢNH BÁO:</strong> Hệ thống phát hiện trôi dạt phân phối vượt ngưỡng cho phép. Cơ chế Closed-Loop Retraining đã kích hoạt tín hiệu huấn luyện lại mô hình Champion với cửa sổ dữ liệu gần nhất.</div>' if summary['drift_detected'] else '<div class="alert alert-success mb-0"><strong>TỐT:</strong> Dữ liệu suy luận thực tế nằm trong phân phối ổn định so với tập dữ liệu huấn luyện lịch sử. Chưa cần tái huấn luyện mô hình.</div>'}
+        {'<div class="alert alert-danger mb-0"><strong>CẢNH BÁO:</strong> Tỷ lệ đặc trưng thay đổi phân phối vượt ngưỡng. Trước khi huấn luyện lại, xem số đơn theo ngày của hai cửa sổ: ngày đột biến (thử tải, khuyến mãi) trong cửa sổ tham chiếu cũng làm các đặc trưng trung bình trượt lệch đi. Huấn luyện lại là thao tác thủ công: người vận hành chạy huấn luyện thử trên cổng điều hành rồi quyết định có triển khai hay không.</div>' if summary['drift_detected'] else '<div class="alert alert-success mb-0"><strong>TỐT:</strong> Dữ liệu suy luận thực tế nằm trong phân phối ổn định so với tập dữ liệu huấn luyện lịch sử. Chưa cần tái huấn luyện mô hình.</div>'}
       </div>
     </div>
   </div>

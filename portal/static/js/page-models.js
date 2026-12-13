@@ -17,6 +17,9 @@ async function servingTab(root, signal) {
     const live = d.live_error.filter((x) => x.wape !== null), own = live.some((x) => x.serving);
     const at = (v) => Date.parse(v + 'T00:00:00Z') / 1000, { sold, ahead } = d.demand;
     const mean = (rows) => rows.reduce((s, x) => s + Number(x.units), 0) / rows.length;
+    const issues = d.issues ?? [], late = live.reduce((s, x) => s + Number(x.made_late ?? 0), 0), t = d.training ?? {};
+    const sparse = issues.length > 0 && issues.length <= 3 && live.filter((x) => x.serving).length <= issues.length;
+    const SOURCE = { portal: 'Cổng điều hành', cli: 'Dòng lệnh', unknown: 'Không xác định' };
     fill(root,
       !d.ready.ok && h('div', { class: 'note bad', style: { marginBottom: '16px' } }, 'API dự báo chưa sẵn sàng: chưa nạp được mô hình hoặc chưa đọc được lịch sử.'),
       r.history_stale && h('div', { class: 'note warn', style: { marginBottom: '16px' } }, `Lịch sử đã xác nhận dừng ở ${day(r.history_end, true)}, cũ ${num(r.history_age_days)} ngày. Mô hình vẫn dự báo nhưng dựa trên dữ liệu cũ. Nạp thêm đơn để có ngày mới được xác nhận.`),
@@ -32,10 +35,21 @@ async function servingTab(root, signal) {
       h('div', { class: 'grid g2' },
         card('Sai số sau khi triển khai', 'WAPE theo ngày, dự báo trước 1 ngày', live.length
           ? h('div', {}, columns(live.map((x) => ({ label: `${day(x.day)} · v${x.version}`, title: `${day(x.day, true)}, ${algorithmName(x.algorithm)} v${x.version}`, values: { w: x.wape }, x })), [{ key: 'w', name: 'WAPE', color: 'var(--single)' }], { height: 200, every: live.length > 6 ? undefined : 1, format: (v) => pct(v), axis: (v) => num(v) + '%', label: 'WAPE thực tế theo ngày', extra: (q) => [{ value: num(q.x.actual), name: 'bán thực tế' }, { value: num(q.x.predicted), name: 'đã dự báo' }, { value: num(q.x.scored), name: 'SKU được chấm' }] }),
-            h('p', { class: 'small muted' }, !own && `Phiên bản ${m.version ?? ''} chưa có ngày nào chấm được; các cột là kết quả của phiên bản trước. `, 'Chỉ chấm ngày đã xác nhận đủ dữ liệu. Ngày nguồn chỉ chạy một phần có sai số rất cao.'))
+            h('p', { class: 'small muted' }, !own && `Phiên bản ${m.version ?? ''} chưa có ngày nào chấm được; các cột là kết quả của phiên bản trước. `, sparse && `Phiên bản ${m.version} mới phát dự báo ở ${issues.length} mốc lịch sử (${issues.map((x) => day(x.history_end)).join(', ')}), nên mỗi mốc chỉ cho một ngày tầm 1 ngày; từ nay mỗi ngày mới được xác nhận sẽ thêm một cột. `, late > 0 && `${num(late)} dòng là dự báo làm bù: được tạo sau khi ngày đó đã qua (mô hình chỉ thấy lịch sử trước ngày phát). `, 'Chỉ chấm ngày đã xác nhận đủ dữ liệu. Ngày nguồn chỉ chạy một phần có sai số rất cao.'))
           : empty('Chưa chấm được ngày nào', 'Cần một ngày đã xác nhận nằm trong khoảng dự báo.')),
         card('Dự báo theo lô gần nhất', b.snapshot_at_vn ? stamp(b.snapshot_at_vn) : null, table([{ label: '', cell: (x) => x[0] }, { label: '', num: true, cell: (x) => x[1] }], [
           ['Khoảng dự báo', `${day(b.forecast_from)} đến ${day(b.forecast_to, true)}`], ['SKU dùng mô hình', num(b.skus_model)], ['SKU dùng công thức dự phòng vì thiếu lịch sử', num(b.skus_heuristic)], ['SKU lỗi', num(b.skus_failed)], ['Lịch sử đến ngày', day(b.history_end, true)], ['Số đặc trưng đầu vào', num(m.input_feature_count)]]))),
+      h('div', { class: 'grid g2' },
+        card('Lượt huấn luyện của phiên bản này', t.started_at ? stamp(t.started_at) : null, h('div', {},
+          t.source === 'unknown' ? h('p', { class: 'muted' }, 'Không tìm thấy lượt huấn luyện tạo ra run này (có thể run được tạo trước khi cổng lưu tác vụ, hoặc MLflow chưa trả lời).')
+            : table([{ label: '', cell: (x) => x[0] }, { label: '', num: true, cell: (x) => x[1] }], [
+              ['Chạy từ', SOURCE[t.source] ?? t.source], ['Lịch sử học', `${day(t.history_start, true)} đến ${day(t.history_end, true)}`], ['Số ngày lịch sử', num(t.available_history_days)],
+              ['Số SKU', num(t.sku_count)], ['Số dòng huấn luyện', num(t.row_count)], ['Tốt nhất trong lượt', algorithmName(t.best_model)]]),
+          t.cli && t.source !== 'cli' && h('p', { class: 'small muted', style: { marginTop: '8px' } }, `Trạng thái huấn luyện trên Grafana và ở /training/status là lượt chạy bằng dòng lệnh lúc ${stamp(t.cli.finished_at)} (lịch sử đến ${day(t.cli.history_end, true)}), không phải lượt tạo ra phiên bản đang phục vụ. Lượt chạy từ cổng không ghi đè tệp trạng thái đó.`))),
+        card('Sai số theo tầm dự báo', `Phiên bản ${m.version ?? '–'}, mọi ngày đã chấm được`, (d.horizons ?? []).length
+          ? h('div', {}, table([{ label: 'Dự báo trước', cell: (x) => `${x.horizon} ngày` }, { label: 'SKU-ngày chấm', num: true, cell: (x) => num(x.scored) }, { label: 'WAPE', num: true, cell: (x) => pct(x.wape) }, { label: 'Độ lệch', num: true, cell: (x) => biasText(x.bias) }, { label: 'Trong đó làm bù', num: true, cell: (x) => num(x.made_late) }], d.horizons),
+            h('p', { class: 'small muted', style: { marginTop: '8px' } }, 'Dự báo càng xa thì sai số thường càng lớn. “Làm bù” là dự báo tạo sau khi ngày mục tiêu đã qua, nên chưa phải sai số của dự báo đưa ra trước.'))
+          : empty('Chưa chấm được dự báo nào', 'Cần ngày mục tiêu đã xác nhận đủ dữ liệu.'))),
       h('div', { class: 'row between card' }, h('p', { class: 'small muted', style: { maxWidth: '70ch' } }, 'Nạp lại buộc API đọc manifest và tải lại đúng phiên bản hiện tại từ Registry. Không đổi mô hình.'), action('Nạp lại mô hình', async () => { const x = await api('/api/models/reload', { method: 'POST', body: {} }); toast(`API đã nạp phiên bản ${x.data.version}.`); load(); })));
   };
   await load();
@@ -95,9 +109,17 @@ async function jobsTab(root, signal) {
   const drawDrift = async () => {
     const { drift: d } = await api('/api/models');
     const rows = Object.entries(d?.features_evaluated ?? {}).sort((a, b) => b[1].ks_statistic - a[1].ks_statistic);
+    const daily = d?.daily ?? [], spikes = daily.filter((x) => x.spike && x.window === 'reference');
     fill(driftBox, !d ? h('p', { class: 'muted' }, 'Chưa có lần kiểm tra nào.') : h('div', { class: 'stack' },
       h('div', { class: 'row between' }, stat('Đặc trưng thay đổi phân phối', `${num(d.number_of_drifted_features)}/${num(d.number_of_features)}`, `Kiểm tra ${ago(d.evaluated_at)}${d.current_window ? `, cửa sổ ${day(d.current_window[0])} đến ${day(d.current_window[1])}` : ''}`), tag(d.dataset_drift_detected ? 'Có drift' : 'Không có drift', d.dataset_drift_detected ? 'warn' : 'ok')),
       !d.provenance_known && h('div', { class: 'note warn small' }, 'Kết quả này không ghi nguồn dữ liệu nên không dùng để kết luận. Hãy chạy lại kiểm tra.'),
+      daily.length > 0 && h('div', {}, h('p', { class: 'small', style: { margin: '4px 0 6px' } }, 'Số đơn mỗi ngày của hai cửa sổ đã so'),
+        columns(daily.map((x) => ({ label: day(x.day), title: `${day(x.day, true)}${x.spike ? ', cao bất thường' : ''}`, values: { [x.window]: Number(x.orders) }, x })),
+          [{ key: 'reference', name: 'Cửa sổ tham chiếu', color: 'var(--second)' }, { key: 'current', name: 'Cửa sổ hiện tại', color: 'var(--single)' }],
+          { height: 170, format: num, label: 'Số đơn mỗi ngày trong hai cửa sổ drift', extra: (q) => [{ value: num(q.x.units), name: 'sản phẩm bán' }] }),
+        h('p', { class: 'small muted', style: { marginTop: '6px' } }, spikes.length
+          ? `Cửa sổ tham chiếu có ${spikes.length} ngày số đơn từ 2 lần mức thường trở lên (${spikes.map((x) => day(x.day)).join(', ')}). Các đặc trưng trung bình trượt và độ lệch chuẩn trượt rất nhạy với những ngày này, nên kết quả drift có thể do đột biến (thử tải, khuyến mãi) chứ chưa chắc do hành vi mua thay đổi. Xem lại nguyên nhân trước khi huấn luyện lại.`
+          : 'Cửa sổ tham chiếu không có ngày đột biến về số đơn. Số liệu lấy theo kho hiện tại.')),
       h('details', {}, h('summary', {}, 'Chi tiết từng đặc trưng'), h('div', { style: { marginTop: '8px' } }, table([{ label: 'Đặc trưng', cell: (r) => h('code', {}, r[0]) }, { label: 'KS', num: true, cell: (r) => dec(r[1].ks_statistic, 2) }, { label: 'p-value', num: true, cell: (r) => (r[1].p_value < 0.001 ? '< 0,001' : r[1].p_value.toLocaleString('vi-VN', { maximumFractionDigits: 3 })) }, { label: 'TB trước', num: true, cell: (r) => dec(r[1].ref_mean, 2) }, { label: 'TB nay', num: true, cell: (r) => dec(r[1].curr_mean, 2) }, { label: '', cell: (r) => (r[1].drift_detected ? 'Đổi' : '') }], rows)))));
   };
 

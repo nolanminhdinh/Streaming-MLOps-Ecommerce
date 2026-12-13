@@ -431,3 +431,29 @@ def test_dashboard_translates_names_but_keeps_queries(monkeypatch):
     assert pie["type"] == "share" and pie["series"][0]["name"] == "Nguy cấp"
     assert panels["Model Ready"]["mappings"]["1"] == "Sẵn sàng"
     assert panels["API Latency P95 by Endpoint"]["series"][0] == {"name": "/ready", "points": [[1.0, 2.0]]}
+
+
+def test_serving_model_is_matched_to_the_training_that_made_it(tmp_path, monkeypatch):
+    # Tệp trạng thái chỉ ghi lượt dòng lệnh; mô hình đang phục vụ do lượt chạy từ cổng tạo ra thì phải hiện lượt đó.
+    (tmp_path / "training_status.json").write_text(json.dumps({
+        "status": "TRAINING_SUCCEEDED", "checked_at": "2026-11-16T15:26:00+00:00", "completed_at": "2026-11-16T15:28:00+00:00",
+        "history_end": "2026-11-15", "sku_count": 177}), encoding="utf-8")
+    monkeypatch.setattr(models, "DATA", tmp_path)
+    monkeypatch.setattr(models, "RUN_STARTS", {"portal-run": 1000.0, "cli-run": models.epoch("2026-11-16T15:27:00+00:00"), "old-run": 5.0})
+    jobs_done = [{"id": "train-1", "kind": "train", "status": "succeeded", "started_at": 990.0, "finished_at": 1100.0,
+                  "result": {"history_end": "2026-11-29", "sku_count": 189}},
+                 {"id": "drift-1", "kind": "drift", "status": "succeeded", "started_at": 900.0, "finished_at": 2000.0}]
+    portal_run = models.serving_training({"run_id": "portal-run"}, jobs_done)
+    assert (portal_run["source"], portal_run["job_id"], portal_run["history_end"], portal_run["sku_count"]) == ("portal", "train-1", "2026-11-29", 189)
+    assert portal_run["cli"]["history_end"] == "2026-11-15"
+    assert models.serving_training({"run_id": "cli-run"}, jobs_done)["source"] == "cli"
+    assert models.serving_training({"run_id": "old-run"}, jobs_done)["source"] == "unknown"
+
+
+def test_drift_window_marks_spike_days_only_against_the_reference_median(monkeypatch):
+    found = [{"day": f"2026-11-{d:02d}", "orders": o, "units": o} for d, o in ((1, 100), (2, 110), (3, 500), (4, 90), (5, 300))]
+    monkeypatch.setattr(reporting, "rows", lambda sql, **params: found)
+    daily = models.drift_daily(["2026-11-01", "2026-11-04"], ["2026-11-05", "2026-11-05"])
+    assert [(x["window"], x["spike"]) for x in daily] == [("reference", False), ("reference", False), ("reference", True),
+                                                          ("reference", False), ("current", True)]
+    assert models.drift_daily(None, ["2026-11-05", "2026-11-05"]) == []

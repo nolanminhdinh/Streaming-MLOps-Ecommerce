@@ -127,12 +127,28 @@ def overview() -> dict:
         SELECT * FROM (
             SELECT DISTINCT ON (d.full_date) d.full_date AS day, COUNT(*) AS scored, SUM(f.absolute_error)::FLOAT AS abs_error,
                    SUM(f.actual_quantity)::FLOAT AS actual, SUM(f.predicted_quantity)::FLOAT AS predicted,
+                   COUNT(*) FILTER (WHERE f.forecast_generated_at::DATE > d.full_date) AS made_late,
                    m.model_version AS version, m.model_name AS algorithm, m.is_serving AS serving
             FROM mart.fact_demand_forecast f JOIN mart.dim_date d ON d.date_key = f.target_date_key
             JOIN mart.dim_model m USING (model_key)
             WHERE f.actual_complete AND f.horizon_days = 1
             GROUP BY d.full_date, m.model_version, m.model_name, m.is_serving ORDER BY d.full_date DESC, COUNT(*) DESC) x
         ORDER BY day DESC LIMIT 30""")
+    # Sai số của mô hình đang phục vụ theo tầm dự báo: khi mô hình mới phát ít đợt, tầm 1 ngày có rất ít điểm
+    # nhưng các tầm dài hơn đã có số. "made_late" là dự báo được tạo sau khi ngày mục tiêu đã qua (dự báo làm bù:
+    # mô hình chỉ thấy lịch sử trước ngày phát, nhưng không phải dự báo đưa ra trước).
+    horizons = reporting.rows("""
+        SELECT CASE WHEN f.horizon_days = 1 THEN '1' WHEN f.horizon_days <= 3 THEN '2-3' WHEN f.horizon_days <= 7 THEN '4-7'
+                    WHEN f.horizon_days <= 14 THEN '8-14' ELSE '15+' END AS horizon, MIN(f.horizon_days) AS first_day,
+               COUNT(*) AS scored, SUM(f.absolute_error)::FLOAT AS abs_error, SUM(f.actual_quantity)::FLOAT AS actual,
+               SUM(f.predicted_quantity)::FLOAT AS predicted,
+               COUNT(*) FILTER (WHERE f.forecast_generated_at::DATE > d.full_date) AS made_late
+        FROM mart.fact_demand_forecast f JOIN mart.dim_date d ON d.date_key = f.target_date_key JOIN mart.dim_model m USING (model_key)
+        WHERE m.is_serving AND f.actual_complete GROUP BY 1 ORDER BY 2""")
+    issues = reporting.rows("""
+        SELECT i.full_date AS history_end, COUNT(*) AS forecasts, MIN(f.forecast_generated_at) AS generated_at
+        FROM mart.fact_demand_forecast f JOIN mart.dim_date i ON i.date_key = f.issued_date_key JOIN mart.dim_model m USING (model_key)
+        WHERE m.is_serving GROUP BY 1 ORDER BY 1 DESC LIMIT 12""")
     today = reporting.business_today()
     sold = reporting.rows("""SELECT d.full_date AS day, SUM(f.net_quantity) AS units FROM mart.fact_sales_line f
         JOIN mart.dim_date d ON d.date_key = f.order_date_key
@@ -142,10 +158,69 @@ def overview() -> dict:
         WHERE m.is_serving AND f.is_latest_for_target AND d.full_date >= :today GROUP BY 1 ORDER BY 1""", today=today)
     snapshot = reporting.one("""SELECT model_version, algorithm, snapshot_at_vn, forecast_from, forecast_to, history_end,
         skus_requested, skus_model, skus_heuristic, skus_failed, cv_wape::FLOAT AS cv_wape, cv_bias::FLOAT AS cv_bias FROM bi.model_status""")
-    return {"manifest": read_json(MANIFEST, {}), "metadata": serving("/model/metadata")["data"], "ready": serving("/ready"),
-            "training": read_json(DATA / "training_status.json", {}), "batch": snapshot, "drift": drift_summary(),
-            "demand": {"sold": sold, "ahead": ahead},
+    manifest = read_json(MANIFEST, {}) or {}
+    return {"manifest": manifest, "metadata": serving("/model/metadata")["data"], "ready": serving("/ready"),
+            "training": serving_training(manifest), "batch": snapshot, "drift": drift_summary(),
+            "demand": {"sold": sold, "ahead": ahead}, "issues": issues,
+            "horizons": [{**r, "wape": 100 * r["abs_error"] / r["actual"] if r["actual"] else None,
+                          "bias": 100 * (r["predicted"] - r["actual"]) / r["actual"] if r["actual"] else None} for r in horizons],
             "live_error": [{**r, "wape": 100 * r["abs_error"] / r["actual"] if r["actual"] else None} for r in reversed(live)]}
+
+
+# Thời điểm bắt đầu của run không bao giờ đổi, nên chỉ hỏi MLflow một lần cho mỗi run.
+RUN_STARTS: dict[str, float] = {}
+TRAINING_FIELDS = ("history_start", "history_end", "sku_count", "row_count", "available_history_days", "best_model", "trained_models")
+
+
+def epoch(text) -> float | None:
+    """Đổi chuỗi thời gian ISO (có múi giờ) thành số giây; trả None nếu không đọc được."""
+    try:
+        return datetime.fromisoformat(str(text)).timestamp()
+    except ValueError:
+        return None
+
+
+def run_started_at(run_id: str) -> float:
+    """Thời điểm bắt đầu (giây) của một run MLflow."""
+    if run_id not in RUN_STARTS:
+        RUN_STARTS[run_id] = mlflow_api("GET", "runs/get", run_id=run_id)["run"]["info"]["start_time"] / 1000
+    return RUN_STARTS[run_id]
+
+
+def serving_training(manifest: dict, job_list: list[dict] | None = None) -> dict:
+    """Lượt huấn luyện đã tạo ra mô hình đang phục vụ: học dữ liệu từ ngày nào đến ngày nào, bao nhiêu SKU.
+
+    Tệp data/training_status.json (cũng là nguồn của /training/status và của biểu đồ trên Grafana) chỉ được ghi
+    khi huấn luyện bằng dòng lệnh. Lượt huấn luyện từ cổng chạy trong thư mục tạm nên không ghi vào tệp đó. Vì vậy
+    hàm này tìm lượt có khoảng thời gian chạy chứa thời điểm bắt đầu của run trong manifest: trước hết trong các
+    tác vụ của cổng, sau đó đến lượt dòng lệnh trong tệp trên. `cli` luôn mô tả lượt dòng lệnh, để trang ghi rõ
+    khi lượt đó không phải lượt của mô hình đang phục vụ.
+    """
+    cli = read_json(DATA / "training_status.json", {}) or {}
+    run_id = manifest.get("run_id")
+    result = {"run_id": run_id, "source": "unknown",
+              "cli": {"status": cli.get("status"), "finished_at": epoch(cli.get("completed_at")),
+                      **{k: cli.get(k) for k in TRAINING_FIELDS}} if cli else None}
+    if not run_id:
+        return result
+    try:
+        started = run_started_at(run_id)
+    except (RuntimeError, requests.RequestException, KeyError, TypeError):
+        return result
+    result["run_started_at"] = started
+    if job_list is None:
+        from portal.jobs import jobs as store
+        job_list = store.list(limit=500)
+    for job in job_list:
+        if (job.get("kind") == "train" and job.get("status") == "succeeded" and job.get("finished_at")
+                and job["started_at"] <= started <= job["finished_at"]):
+            found = job.get("result") or {}
+            return {**result, "source": "portal", "job_id": job["id"], "started_at": job["started_at"],
+                    "finished_at": job["finished_at"], **{k: found.get(k) for k in TRAINING_FIELDS}}
+    begin, end = epoch(cli.get("checked_at")), epoch(cli.get("completed_at"))
+    if begin and end and begin <= started <= end:
+        return {**result, "source": "cli", "started_at": begin, "finished_at": end, **{k: cli.get(k) for k in TRAINING_FIELDS}}
+    return result
 
 
 def drift_summary() -> dict | None:
@@ -154,7 +229,31 @@ def drift_summary() -> dict | None:
     if not summary:
         return None
     summary["provenance_known"] = summary.get("data_source") == "feature_store" and bool(summary.get("data_origin"))
+    summary["daily"] = drift_daily(summary.get("reference_window"), summary.get("current_window"))
     return summary
+
+
+def drift_daily(reference: list | None, current: list | None) -> list[dict]:
+    """Số đơn và số sản phẩm bán theo ngày trong hai cửa sổ drift đã so (theo kho hiện tại).
+
+    Đặc trưng trung bình trượt rất nhạy với vài ngày đột biến: một đợt thử tải hay khuyến mãi lớn nằm trong cửa sổ
+    tham chiếu cũng đủ làm kết quả báo drift. Ngày có số đơn từ 2 lần trung vị cửa sổ tham chiếu trở lên được đánh
+    dấu `spike` để người đọc thấy nguyên nhân trước khi quyết định huấn luyện lại.
+    """
+    from datetime import date
+    from statistics import median
+    from portal import reporting
+    try:
+        start, cut, end = date.fromisoformat(reference[0]), date.fromisoformat(current[0]), date.fromisoformat(current[1])
+    except (TypeError, ValueError, IndexError):
+        return []
+    found = reporting.rows("""SELECT d.full_date AS day, COUNT(DISTINCT (f.platform_key, f.order_id)) AS orders,
+            SUM(f.net_quantity) AS units FROM mart.fact_sales_line f JOIN mart.dim_date d ON d.date_key = f.order_date_key
+        WHERE d.full_date BETWEEN :start AND :end GROUP BY 1 ORDER BY 1""", start=start, end=end)
+    before = [r["orders"] for r in found if date.fromisoformat(str(r["day"])[:10]) < cut]
+    typical = median(before) if before else None
+    return [{**r, "window": "reference" if date.fromisoformat(str(r["day"])[:10]) < cut else "current",
+             "spike": bool(typical) and r["orders"] >= 2 * typical} for r in found]
 
 
 def audit(limit: int = 30) -> list[dict]:

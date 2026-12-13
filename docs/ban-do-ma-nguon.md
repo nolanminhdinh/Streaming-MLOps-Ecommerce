@@ -149,7 +149,7 @@ Phần máy chủ (Python, FastAPI) nằm ở [portal/](../portal/), phần giao
 | Luồng dữ liệu, bộ phát mô phỏng | [page-flow.js](../portal/static/js/page-flow.js) | [flow.py](../portal/flow.py): `FlowSampler`, `kafka_offsets`, `worker_state`; [connectors.py](../portal/connectors.py): `Simulator` |
 | Nạp dữ liệu (tệp, API, hệ thống ngoài đẩy vào) | [page-ingest.js](../portal/static/js/page-ingest.js) | [ingest.py](../portal/ingest.py): `parse_file`, `dry_run`, `Batches`; [connectors.py](../portal/connectors.py): `Connectors`; [app.py](../portal/app.py): `push` |
 | Giám sát | [page-monitor.js](../portal/static/js/page-monitor.js) | [monitoring.py](../portal/monitoring.py): `panels`, `dashboard`, `alerts`, `services` |
-| Mô hình AI (phiên bản, triển khai, huấn luyện thử, drift) | [page-models.js](../portal/static/js/page-models.js) | [models.py](../portal/models.py): `overview`, `assess`, `deploy`; [jobs.py](../portal/jobs.py): `Jobs` |
+| Mô hình AI (phiên bản, triển khai, huấn luyện thử, drift) | [page-models.js](../portal/static/js/page-models.js) | [models.py](../portal/models.py): `overview` (kèm sai số theo tầm dự báo), `serving_training` (lượt huấn luyện tạo ra mô hình đang phục vụ), `drift_summary`/`drift_daily` (số đơn theo ngày của hai cửa sổ drift), `assess`, `deploy`; [jobs.py](../portal/jobs.py): `Jobs` |
 | Tìm nhanh (Ctrl+K) | [finder.js](../portal/static/js/finder.js) | |
 
 Lưu ý: `deploy` trong [portal/models.py](../portal/models.py) đổi mô hình đang phục vụ. Huấn luyện thử và kiểm tra drift chạy trong thư mục tạm, không ghi đè tệp của mô hình đang phục vụ.
@@ -221,7 +221,7 @@ Service nào mount mã nguồn (pipeline-worker, batch-forecaster, portal, demo-
 | `data/pipeline/runs/` | ETL | Lineage và đối soát từng lượt chạy |
 | `data/model_manifest.json` | `register_model.py`, cổng điều hành | Phiên bản mô hình đang phục vụ |
 | `data/feature_spec.json` | `feature_pipeline.py` | Thứ tự cột đặc trưng, bảng mã hóa |
-| `data/training_status.json` | `data_readiness.py` | Kết quả kiểm tra đủ dữ liệu huấn luyện |
+| `data/training_status.json` | `data_readiness.py` | Kết quả kiểm tra đủ dữ liệu huấn luyện của lượt chạy bằng dòng lệnh gần nhất (lượt chạy từ cổng không ghi vào đây) |
 | `data/monitoring_reports/drift_summary.json` | `drift_detector.py` | Kết quả drift gần nhất |
 | `data/portal/` | cổng điều hành | Lô nạp, tác vụ, nhật ký triển khai `model_audit.jsonl`, khóa API (không commit) |
 
