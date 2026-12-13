@@ -1,183 +1,316 @@
-# Streaming MLOps E-commerce — Dự báo nhu cầu hàng hóa
+# Hệ thống dữ liệu luồng và MLOps dự báo nhu cầu hàng hóa thương mại điện tử
 
-**Hoàn thiện pipeline 08/11/2026:** [134 kiểm thử đạt, schema/backfill/giám sát và đối soát E2E](docs/07-bao-cao-do-an/hoan-thien-pipeline-2026-11-08.md). [Mở kết quả từng bài và dữ liệu JSON/CSV](output/pipeline-completion-2026-11-08/Ket_qua_kiem_thu.html). Backfill dry-run/apply/replay trên đúng hai object giữ nguyên nội dung nghiệp vụ; 6 ca rule cảnh báo đạt và đã nhận cảnh báo thật ở receiver nội bộ. Model giữ nguyên; Power BI do sinh viên tự hoàn thiện. [Báo cáo Word mới](output/docx/Bao_cao_DATN_Dinh_Cong_Minh_2026-11-08_pipeline.docx).
+Đồ án tốt nghiệp ngành Khoa học Dữ liệu. Hệ thống làm các việc sau:
 
-**Mục tiêu đồ án được xác nhận 08/11/2026:** ưu tiên pipeline dữ liệu end-to-end đúng, có kiểm soát chất lượng, chống trùng, phục hồi và truy vết; ML là nhánh tiêu thụ dữ liệu minh họa MLOps. [Đối chiếu đủ 29 câu hỏi pipeline](docs/07-bao-cao-do-an/doi-chieu-29-cau-hoi-pipeline-2026-11-08.md) phân biệt phần đã kiểm chứng, phần còn thiếu và các công nghệ ngoài phạm vi. WAPE cao giới hạn ứng dụng dự báo, không tự phủ định việc pipeline chạy đúng.
+- thu nhận đơn hàng Shopee và TikTok Shop theo thời gian thực;
+- làm sạch và hợp nhất dữ liệu qua ba tầng Bronze, Silver, Gold;
+- dự báo nhu cầu 14 ngày cho từng sản phẩm;
+- đề xuất lượng hàng cần đặt cho từng SKU.
 
-**Kiểm tra dữ liệu và dự báo (08/11/2026):** [CSV gốc, nhu cầu thưa và thử nghiệm mô hình](docs/07-bao-cao-do-an/cai-thien-du-bao-2026-11-08.md). Hai CSV khớp fingerprint, tái dựng nhãn không lệch. Hurdle có WAPE hồi cứu 96,73% nhưng thiếu tổng lượng 65,86%; lựa chọn lồng nhau đạt 102,15%. 124 kiểm thử đạt, 1 PostgreSQL opt-in bỏ qua. Ứng viên chưa được triển khai; [báo cáo Word cập nhật](output/docx/Bao_cao_DATN_Dinh_Cong_Minh_2026-11-08.docx).
+Toàn bộ chạy bằng Docker Compose trên một máy.
 
-**Khắc phục theo cẩm nang (07/11/2026):** [Baseline, WAPE gộp, holdout và cập nhật báo cáo](docs/07-bao-cao-do-an/khac-phuc-cam-nang-2026-11-07.md). Đánh giá offline giữ nguyên model đang phục vụ; kết quả chất lượng và những yêu cầu chưa đóng được công bố riêng.
+![Sơ đồ kiến trúc hệ thống](docs/assets/kien-truc-he-thong.png)
 
-**Schema warehouse hiện hành (01/11/2026):** [Bảng gốc và schema báo cáo `bi`](warehouse/README.md).
-Power BI dựng mới dùng fact chi tiết `bi.fact_order_line` để lọc đúng theo sản phẩm/shop/địa lý.
-Các view tổng hợp public và CSV cũ được giữ tương thích, không phải mô hình đích cho PBIX mới.
+<sub>Sơ đồ dựng từ [docs/assets/build_diagram.js](docs/assets/build_diagram.js), bản vector: [kien-truc-he-thong.svg](docs/assets/kien-truc-he-thong.svg).</sub>
 
-Đồ án tốt nghiệp: Xây dựng kiến trúc hạ tầng dữ liệu luồng (Streaming Pipeline) và MLOps
-phục vụ dự báo nhu cầu hàng hóa trong Thương mại điện tử.
+**Mục lục:** [1. Bài toán](#1-bài-toán) · [2. Cách hệ thống giải quyết](#2-cách-hệ-thống-giải-quyết) · [3. Kết quả kiểm chứng](#3-kết-quả-kiểm-chứng) · [4. Công nghệ sử dụng](#4-công-nghệ-sử-dụng) · [5. Giao diện](#5-giao-diện) · [6. Chạy thử](#6-chạy-thử) · [7. Cấu trúc thư mục](#7-cấu-trúc-thư-mục) · [8. Giới hạn và hướng phát triển](#8-giới-hạn-và-hướng-phát-triển) · [9. Tài liệu](#9-tài-liệu)
 
-**Phạm vi final từ 01/11/2026:** tập trung luồng Python end-to-end và phục hồi lỗi vận hành.
-NiFi đã tách sang `docker-compose.nifi.yml`, không chạy mặc định và không thuộc tiêu chí nghiệm thu.
-Xem [hướng dẫn luồng chính và xử lý sự cố](docs/05-how-to-run/core-pipeline.md).
+---
 
-**Vận hành hiện hành (01/11/2026):** `docker compose up -d --build` chạy `pipeline-worker`, tự chạy consumer → ETL theo object mới → PostgreSQL và lưu checkpoint. [Power BI dùng PostgreSQL Import](powerbi/import/README.md); CSV là tác vụ dự phòng riêng, lỗi xuất CSV không chặn worker. [Báo cáo sửa lỗi trước đây](docs/04-pipeline-updates/lan-09-on-dinh-end-to-end-2026-10-20.md) giữ nguyên phạm vi lịch sử.
+## 1. Bài toán
 
-## 1. Mục tiêu dự án
+### Bối cảnh
 
-- Xây dựng hạ tầng thu thập, lưu trữ và xử lý dữ liệu đơn hàng E-Commerce theo thời gian thực.
-- Huấn luyện, quản lý vòng đời và triển khai mô hình dự báo nhu cầu (demand forecasting).
-- Giám sát hệ thống, phát hiện Data Drift và cảnh báo tái huấn luyện mô hình.
-- Trực quan hóa kết quả cho người ra quyết định (Executive Dashboard) qua Power BI.
+Một nhà bán hàng bán cùng lúc trên Shopee và TikTok Shop. Đơn hàng nằm ở hai hệ thống khác nhau và được xuất ra với hai cấu trúc khác nhau: bộ mẫu dùng trong đồ án có 84 cột phía Shopee và 71 cột phía TikTok Shop. Việc theo dõi tồn kho và quyết định đặt hàng thường làm bằng bảng tính vào cuối ngày. Ngày thường thì cách này còn chạy được. Vào ngày khuyến mãi lớn như 10/10 hay 11/11, số đơn tăng gấp nhiều lần và hàng bán chạy có thể hết ngay trong ngày, trước khi bảng tính kịp được cập nhật.
 
-## 2. Kiến trúc hệ thống
+### Vấn đề cần giải quyết
 
+| # | Vấn đề | Hậu quả nếu không xử lý |
+|---|---|---|
+| 1 | Dữ liệu nằm rải rác ở hai sàn, mỗi sàn một cấu trúc | Không có một con số doanh thu và tồn kho chung |
+| 2 | Dữ liệu đến chậm: tổng hợp cuối ngày | Ngày cao điểm hết hàng trước khi kịp phản ứng |
+| 3 | Sự kiện bị gửi lặp, đến muộn hoặc sai thứ tự; một đơn được cập nhật trạng thái nhiều lần | Doanh thu bị đếm trùng, tồn kho sai |
+| 4 | Nguồn đổi cấu trúc hoặc gửi giá trị lỗi | Lỗi âm thầm lan vào báo cáo |
+| 5 | Hạ tầng hỏng giữa chừng: cơ sở dữ liệu, kho lưu trữ, tiến trình xử lý | Mất đơn hoặc ghi dở dang |
+| 6 | Không truy được một con số trong báo cáo về bản ghi gốc | Khó giải trình khi số liệu bị phản ánh |
+| 7 | Đặt hàng theo cảm tính, không phân biệt mặt hàng quan trọng | Hàng chủ lực bị hết, hàng bán chậm bị tồn đọng |
+| 8 | Mô hình dự báo không có quy trình quản lý | Không biết mô hình nào đang chạy, dự báo nào do phiên bản nào tạo, không quay lại được bản cũ |
+
+### Phạm vi và giả định
+
+- **Dữ liệu.** Dữ liệu bán hàng thật là dữ liệu bảo mật. Đồ án dùng bộ đơn hàng mẫu đã ẩn danh: Shopee 5.000 dòng, TikTok Shop 2.000 dòng, khoảng 25/12/2025 đến 10/08/2026. Từ cấu trúc của bộ mẫu này, đồ án xây bộ giả lập sinh đơn theo nhịp ngày, có ngày khuyến mãi. **Toàn bộ dữ liệu trong kho là dữ liệu mô phỏng hoặc kiểm thử.**
+- **Quy mô hiện tại.** Kho có khoảng 196 nghìn dòng đơn của 219 sản phẩm, từ 01/01 đến 13/12/2026.
+- **Ưu tiên.** Mục tiêu chính là pipeline dữ liệu chạy đúng từ đầu đến cuối: kiểm soát chất lượng, chống trùng, phục hồi sau lỗi, nạp gia tăng, truy vết. Học máy là nhánh dùng dữ liệu đó để minh họa quy trình MLOps. Đồ án không tối ưu độ chính xác dự báo.
+
+---
+
+## 2. Cách hệ thống giải quyết
+
+### Tóm tắt: vấn đề → giải pháp
+
+| # | Giải pháp | Mã nguồn chính |
+|---|---|---|
+| 1 | Hai sàn được chuẩn hóa về một hợp đồng dữ liệu chung và một mô hình hình sao trong PostgreSQL | [warehouse/contracts/orders-v1.json](warehouse/contracts/orders-v1.json), [warehouse/ddl/01_star_schema.sql](warehouse/ddl/01_star_schema.sql) |
+| 2 | Đơn đi qua Kafka ngay khi phát sinh. Tiến trình xử lý chạy mỗi 30 giây, nên đơn có mặt trong kho sau vài chục giây | [ingestion/](ingestion/), [scripts/run_pipeline_worker.py](scripts/run_pipeline_worker.py) |
+| 3 | Ghi lại bằng upsert theo khóa và phiên bản sự kiện. Cùng mã đơn và cùng thời điểm tạo là cập nhật trạng thái (bản mới nhất thắng). Cùng mã nhưng khác thời điểm tạo là xung đột: đơn đến sau bị cách ly | [warehouse/etl/identity.py](warehouse/etl/identity.py), [warehouse/ddl/03_event_versions.sql](warehouse/ddl/03_event_versions.sql) |
+| 4 | Mỗi bản ghi được kiểm tra theo hợp đồng dữ liệu. Bản ghi sai được đưa vào vùng cách ly kèm lý do, không bị ép về giá trị mặc định | [warehouse/etl/contracts.py](warehouse/etl/contracts.py), [warehouse/etl/quarantine.py](warehouse/etl/quarantine.py) |
+| 5 | Consumer chỉ xác nhận đã đọc sau khi ghi thành công. Checkpoint chỉ tiến khi ETL thành công. Khóa dùng chung ngăn hai tác vụ ghi chồng lên nhau | [ingestion/consumer_to_minio.py](ingestion/consumer_to_minio.py), [warehouse/etl/coordination.py](warehouse/etl/coordination.py) |
+| 6 | Dữ liệu thô được giữ nguyên trong MinIO. Mỗi mẻ ETL đối soát số dòng nhận, hợp lệ và bị cách ly theo từng tệp nguồn; dòng đơn trong kho giữ mã dòng nguồn. Nhờ vậy có thể chạy lại một khoảng ngày và so khớp kho thô với kho dữ liệu | [warehouse/etl/observability.py](warehouse/etl/observability.py), [scripts/backfill_pipeline.py](scripts/backfill_pipeline.py) |
+| 7 | Phân loại ABC × XYZ; tính tồn an toàn và điểm đặt hàng theo mức phục vụ riêng cho từng nhóm | [warehouse/reporting/bi_schema.sql](warehouse/reporting/bi_schema.sql) |
+| 8 | MLflow lưu mọi lượt huấn luyện và phiên bản. Mô hình chỉ được triển khai khi qua cổng chất lượng. Mỗi dự báo ghi lại phiên bản đã tạo ra nó, và có thể quay về bản cũ | [portal/models.py](portal/models.py), [ml/training/](ml/training/), [serving/app/](serving/app/) |
+
+Muốn tìm nhanh vị trí mã của một tính năng, xem [Bản đồ mã nguồn](docs/ban-do-ma-nguon.md).
+
+### 2.1. Thu nhận theo luồng
+
+- **Kafka.** Producer gửi đơn hàng và nhật ký tồn kho dưới dạng sự kiện JSON vào hai topic Kafka: `ecom.orders.raw` và `inventory.logs`. Kafka làm vùng đệm: khi phía sau chậm hoặc dừng, sự kiện vẫn được giữ lại chứ không mất.
+- **At-least-once.** Consumer chỉ xác nhận đã đọc (commit offset) sau khi ghi thành công. Nếu tiến trình chết giữa chừng, sự kiện sẽ được đọc lại. Ở các bước sau, upsert theo khóa bảo đảm đọc lại không sinh bản trùng.
+- **Nạp tệp và API.** Dữ liệu từ tệp CSV/Excel hoặc API đối tác (kéo định kỳ, hoặc đối tác đẩy vào bằng khóa API) được nạp qua cổng điều hành. Trước khi gửi, dữ liệu được kiểm tra bằng chính luật của ETL, sau đó cũng đi qua Kafka như đơn thường.
+
+### 2.2. Bronze: kho thô trên MinIO
+
+- Consumer gom sự kiện thành tệp Parquet trong MinIO (chuẩn S3), chia thư mục theo ngày và giờ Việt Nam.
+- Tệp thô không bị sửa. Đây là nguồn để chạy lại (replay) hoặc nạp bù (backfill) một khoảng ngày khi cần.
+- Bản ghi không qua được kiểm tra được ghi vào `quarantine/` kèm lý do, để xem và xử lý sau.
+
+### 2.3. Silver: ETL vào kho tích hợp PostgreSQL
+
+Service `pipeline-worker` chạy theo chu kỳ 30 giây. Khi có nhiều tệp đang chờ, nó xử lý ngay mẻ tiếp theo (tối đa 100 tệp mỗi mẻ). Mỗi tệp đi qua bốn bước:
+
+1. **Kiểm tra hợp đồng dữ liệu:** đủ cột, đúng kiểu, giá trị hợp lệ. Bản ghi sai đi vào vùng cách ly.
+2. **Định danh đơn:** phân biệt "cập nhật trạng thái" với "xung đột mã đơn" (lý do cách ly `ORDER_IDENTITY_CONFLICT`).
+3. **Chuẩn hóa:** đưa hai sàn về chung một cấu trúc, tính tiền và gắn ngày nghiệp vụ theo giờ Việt Nam.
+4. **Upsert theo khóa dòng đơn và phiên bản sự kiện:** ảnh chụp tồn kho cũ không ghi đè ảnh chụp mới. Checkpoint chỉ tiến khi cả mẻ thành công.
+
+Sau mỗi chu kỳ, worker còn tự xác nhận các ngày đã đủ dữ liệu. Một ngày được xác nhận khi thỏa cả bốn điều kiện:
+
+- ngày đó đã qua;
+- không còn tệp chờ xử lý;
+- Kafka không còn sự kiện chưa đọc;
+- số đơn không thấp bất thường.
+
+Chỉ những ngày đã xác nhận mới được dùng để huấn luyện và dự báo.
+
+### 2.4. Gold: lớp báo cáo `bi` và `mart`
+
+- **`bi`** là các view quyết định: tồn kho hôm nay, đề xuất đặt hàng, độ tin cậy dữ liệu.
+- **`mart`** là data mart dạng **bảng vật lý** (9 bảng chiều, 5 bảng sự kiện) và là nguồn duy nhất của Power BI:
+  - lịch sử đề xuất đặt hàng được giữ theo từng ngày;
+  - mỗi dự báo ghi lại phiên bản mô hình đã tạo ra nó;
+  - làm mới gia tăng theo thời điểm nạp, chồng lấn 10 phút để không sót dòng đến muộn.
+
+### 2.5. Dự báo nhu cầu và MLOps
+
+| Bước | Cách làm |
+|---|---|
+| Đặc trưng | 44 đặc trưng (độ trễ, trung bình trượt, độ lệch chuẩn trượt, giá, lịch...) tính từ các ngày đã xác nhận đủ dữ liệu |
+| Huấn luyện | So 5 thuật toán: Naive (mốc so sánh), Seasonal Naive, Trung bình trượt, Ridge, LightGBM. Đánh giá walk-forward 3 fold, dự báo đệ quy nhiều ngày, chỉ số WAPE gộp và độ lệch |
+| Quản lý mô hình | MLflow lưu tham số, chỉ số, tệp mô hình của từng lượt. Model Registry giữ các phiên bản để quay lại khi cần |
+| Triển khai | Cổng chất lượng gồm hai nhóm điều kiện. Điều kiện bắt buộc: cùng giao thức đánh giá, học trên dữ liệu đã xác nhận, đủ tệp, WAPE tính được. Điều kiện chất lượng: tốt nhất trong lượt, hoặc người vận hành ghi lý do. Stage chỉ đổi sau khi API xác nhận đã nạp đúng phiên bản; nếu lỗi, hệ thống tự quay về bản cũ |
+| Phục vụ | FastAPI: `/predict/demand`, `/predict/batch`, `/inventory/reorder-alert`, `/model/reload`, `/ready`, `/metrics` |
+| Dự báo theo lô | `batch-forecaster` dự báo 14 ngày cho mọi SKU mỗi khi có ngày mới được xác nhận hoặc khi đổi phiên bản mô hình |
+| Drift | So phân phối 7 ngày gần nhất với 28 ngày trước đó bằng KS-test và PSI. Báo drift khi từ 30% đặc trưng trở lên thay đổi |
+
+Huấn luyện, triển khai và kiểm tra drift **do người vận hành kích hoạt** (trên cổng điều hành hoặc bằng dòng lệnh), không chạy tự động theo lịch.
+
+### 2.6. Đề xuất đặt hàng
+
+Sản phẩm được chia theo **ABC** (đóng góp doanh thu) và **XYZ** (mức biến động nhu cầu). Mỗi nhóm ABC có mức phục vụ riêng:
+
+| Nhóm | Mức phục vụ | z |
+|---|---|---|
+| A | 98% | 2,054 |
+| B | 95% | 1,645 |
+| C | 90% | 1,282 |
+
+```text
+Tồn an toàn        SS  = ⌈ z × σ_ngày × √L ⌉                (L: thời gian chờ hàng, mặc định 3 ngày)
+Điểm đặt hàng      ROP = nhu cầu trong L ngày + SS
+Mức đặt tối đa         = ROP + nhu cầu 7 ngày
 ```
-Data_Simulator.py --> Kafka (ecom.orders.raw, inventory.logs)
-                          |
-                          v
-                Kafka Consumer --> MinIO (Data Lake, Raw Parquet)
-                          |
-                          v
-              ETL/ELT --> PostgreSQL (Star Schema: Fact/Dim)
-                          |
-                          v
-        Feature Engineering (Lag, Rolling, Walk-Forward Split)
-                          |
-                          v
-        Training: LightGBM/XGBoost (Baseline) vs LSTM/GRU (Deep Learning)
-                          |
-                          v
-                MLflow Tracking + Model Registry
-                          |
-                          v
-        FastAPI Model Serving (/predict/demand, /inventory/reorder-alert)
-                          |
-                          v
-   Prometheus/Grafana (giám sát hạ tầng) + Evidently AI (Data Drift)
-                          |
-                          v
-                Power BI Executive Dashboard (ABC/XYZ, Actual vs Forecast)
-```
 
-Chi tiết kiến trúc và luận giải thiết kế: xem [docs/00-architecture-overview/architecture.md](docs/00-architecture-overview/architecture.md).
-> 📘 **Tài liệu Bối cảnh Toàn văn cho AI / Kỹ sư**: Xem tệp [`PROJECT_CONTEXT.md`](PROJECT_CONTEXT.md) để nắm toàn bộ bài toán, công thức toán, tiến độ tuần (W1 - W9) và cách vận hành.
+Nhu cầu trong L ngày lấy từ dự báo của mô hình khi có đủ dự báo cho cả L ngày. Nếu không đủ, công thức dùng trung bình lịch sử. Khi tồn kho xuống dưới điểm đặt hàng, SKU được đưa vào danh sách cần đặt kèm số lượng đề xuất.
 
-## 3. Cấu trúc thư mục
+### 2.7. Giám sát và cảnh báo
 
-Cần tìm mã của một tính năng cụ thể (ví dụ: chỗ ghi vào kho, công thức đặt hàng, endpoint dự báo): xem [Bản đồ mã nguồn](docs/ban-do-ma-nguon.md).
+- Prometheus thu số đo của API dự báo và của pipeline: số tệp chờ, độ trễ, kết quả mỗi chu kỳ, trạng thái mô hình, tỷ lệ drift.
+- Grafana hiển thị bảng giám sát.
+- Luật cảnh báo gửi qua Alertmanager về một bộ nhận nội bộ (cổng 9094).
+- Mỗi service có healthcheck Docker. Worker ghi nhịp tim vào `data/pipeline/status.json`.
 
-```
-streaming-mlops-ecommerce/
-├── PROJECT_CONTEXT.md      # Nguồn sự thật toàn diện cho các mô hình AI & kỹ sư
-├── docs/                   # Tài liệu thiết kế, báo cáo tiến độ theo tuần
-├── data_simulator/         # Script mô phỏng luồng đơn hàng E-Commerce
-├── ingestion/              # Kafka Producer/Consumer, ghi dữ liệu vào MinIO
-├── warehouse/              # DDL Star Schema + pipeline ETL vào PostgreSQL
-├── notebooks/              # EDA, phân loại ma trận ABC/XYZ
-├── ml/                     # Feature engineering, huấn luyện mô hình, MLflow
-├── serving/                # FastAPI Model Serving
-├── monitoring/             # Prometheus, Grafana, Evidently AI
-├── portal/                 # Cổng điều hành (http://localhost:8060): dữ liệu, giám sát, mô hình
-├── demo_web/               # Giao diện trang demo FlowLab (http://localhost:8050)
-├── powerbi/                # File/báo cáo Power BI & Dữ liệu phẳng CSV
-├── tests/                  # Unit tests & kịch bản kiểm thử tải đa luồng
-├── scripts/                # Script tiện ích (khởi tạo DB, seed data...)
-├── docker-compose.yml
-└── requirements.txt
-```
+### 2.8. Cổng điều hành và Power BI
+
+- **Cổng điều hành** (<http://localhost:8060>) gom việc vận hành về một trang web: tổng quan kinh doanh, luồng dữ liệu, nạp tệp và nối API, giám sát, quản lý mô hình, đề xuất đặt hàng. Cổng không cần Internet.
+- **Power BI** (dự án PBIP trong [powerbi/BaoCaoQuanLy/](powerbi/BaoCaoQuanLy/)) đọc từ `mart` theo chế độ Import và có 6 trang: Tồn kho, Dự báo, Đặt hàng nhà cung cấp, Đơn hàng các sàn, Chi tiết SKU, Độ tin cậy dữ liệu.
+
+---
+
+## 3. Kết quả kiểm chứng
+
+Các phép thử dưới đây chạy trên stack thật bằng Docker, trên một máy cá nhân.
+
+| Phép thử | Kết quả |
+|---|---|
+| Chạy liên tục 1 giờ | 3.318 bản tin Kafka = 3.318 dòng kho thô = 3.318 dòng trong kho. Độ trễ từ lúc nhận đến lúc vào kho p95 khoảng 41 giây. Stack dùng khoảng 3 GB RAM và 1,45 lõi CPU |
+| Tải cao điểm | 12 sự kiện/giây trong 20 phút: 14.380 bản tin = 14.380 dòng trong kho = 14.380 dòng trong mart. p95 từ 33 đến 46 giây; hàng đợi Kafka về 0 sau 67 giây |
+| Gửi lại cùng bộ dữ liệu | 20/20 lần cho kết quả giống hệt, không sinh bản trùng |
+| Thử lỗi hạ tầng | Dừng PostgreSQL, dừng MinIO, tắt đột ngột worker: 3/3 phục hồi, không mất và không trùng đơn |
+| Kiểm thử tự động | 316 test đạt, cùng các test chạy trên PostgreSQL thật (bật khi cần) |
+| Dự báo | Lượt huấn luyện gần nhất: Trung bình trượt WAPE 77,38%, tốt hơn Naive (91,03%) trên cùng dữ liệu. Mô hình này đang được phục vụ |
+
+Độ trễ vài chục giây chủ yếu đến từ chu kỳ 30 giây của worker. Đây là lựa chọn có chủ đích để không tốn tài nguyên khi không có đơn mới.
+
+Bằng chứng chi tiết:
+
+- [kiểm tra vận hành 1 giờ](docs/07-bao-cao-do-an/kiem-tra-van-hanh-streaming-1-gio-2026-11-19.md);
+- [kiểm tra end-to-end](docs/07-bao-cao-do-an/kiem-tra-e2e-va-yeu-cau-pipeline-thuc-te-2026-11-16.md);
+- [số đo tải cao điểm](output/peak-load-2026-11-22/);
+- [nhật ký thay đổi](docs/04-pipeline-updates/).
+
+---
 
 ## 4. Công nghệ sử dụng
 
-| Thành phần | Công nghệ |
-|---|---|
-| Message Streaming | Apache Kafka + Zookeeper |
-| Data Lake | MinIO (Object Storage) |
-| Data Warehouse | PostgreSQL (Star Schema) |
-| Experiment Tracking | MLflow |
-| Model Serving | FastAPI |
-| Giám sát hạ tầng | Prometheus + Grafana |
-| Giám sát Data Drift | Evidently AI |
-| BI/Báo cáo | Microsoft Power BI |
+| Tầng | Công nghệ | Vai trò trong hệ thống |
+|---|---|---|
+| Ngôn ngữ | Python 3.12, SQL | Toàn bộ pipeline, ETL, huấn luyện và API |
+| Hàng đợi sự kiện | Apache Kafka 7.6 (Confluent), ZooKeeper | Vùng đệm giữa nguồn và xử lý; giữ sự kiện khi phía sau chậm hoặc dừng |
+| Kho thô (Bronze) | MinIO, Apache Parquet, PyArrow | Lưu dữ liệu gốc không sửa, dạng cột nén, chuẩn S3 |
+| Xử lý | pandas, SQLAlchemy, psycopg2 | Kiểm tra, chuẩn hóa và nạp dữ liệu |
+| Kho dữ liệu (Silver, Gold) | PostgreSQL 16 | Mô hình hình sao, view quyết định, data mart; khóa và giao dịch bảo đảm dữ liệu đúng |
+| Học máy | scikit-learn, LightGBM | Ridge, LightGBM và các mốc so sánh Naive, Trung bình trượt |
+| Quản lý mô hình | MLflow 2.14 | Theo dõi thí nghiệm, Model Registry |
+| Phục vụ mô hình | FastAPI | API dự báo và cảnh báo đặt hàng |
+| Giám sát | Prometheus, Grafana, Alertmanager | Số đo, bảng giám sát, cảnh báo |
+| Kiểm tra drift | KS-test và PSI (tự viết), Evidently (xuất báo cáo HTML nếu có cài) | Phát hiện thay đổi phân phối đặc trưng |
+| Báo cáo | Power BI Desktop (PBIP, Import) | Báo cáo quản lý cho người ra quyết định |
+| Cổng điều hành | FastAPI, HTML/CSS/JavaScript thuần | Một trang web cho mọi thao tác vận hành |
+| Triển khai | Docker Compose | 14 service chạy nền trên một máy |
+| Kiểm thử | pytest | Unit test, test tích hợp với PostgreSQL thật |
 
-## 5. Lộ trình thực hiện (10 tuần)
+**Vì sao không dùng Spark hay Hadoop?**
 
-Xem chi tiết đề cương tuần tại [docs/06-weekly-progress](docs/06-weekly-progress).
+- Khối lượng dữ liệu nhỏ: khoảng 200 nghìn dòng đơn, kho thô vài chục MB. Một máy với pandas và PostgreSQL xử lý thoải mái, trong khi cụm Spark sẽ tốn tài nguyên hơn nhiều mà không nhanh hơn.
+- Tính đúng của dữ liệu được bảo đảm bằng khóa, upsert và giao dịch của PostgreSQL.
+- Thiết kế vẫn tách rõ từng tầng: Kafka, kho thô dạng Parquet, ETL theo tệp. Khi khối lượng tăng, có thể thay riêng tầng xử lý mà không phải đổi các tầng khác.
 
-| Tuần | Nội dung chính |
-|---|---|
-| 1 | Thiết kế kiến trúc hệ thống, khởi tạo repo |
-| 2 | Dựng hạ tầng Kafka/Zookeeper/MinIO/Postgres + Data Simulator |
-| 3 | Lưu trữ phân tầng (Data Lake) + Star Schema |
-| 4 | Tiền xử lý dữ liệu + phân loại ABC/XYZ |
-| 5 | Báo cáo tiến độ + thiết lập MLflow + feature engineering |
-| 6 | Huấn luyện & so sánh mô hình (Baseline vs Deep Learning) |
-| 7 | Model Serving (FastAPI) + logic tồn kho |
-| 8 | Giám sát hệ thống + phát hiện Data Drift |
-| 9 | Power BI Dashboard + kiểm thử tải |
-| 10 | Hoàn thiện báo cáo ĐATN + chuẩn bị bảo vệ |
+---
 
-## 6. Hướng dẫn chạy nhanh
+## 5. Giao diện
 
-**Cổng điều hành (dùng hằng ngày):** mở Docker Desktop, chạy `start_portal.bat`, rồi truy cập
-<http://localhost:8060>. Một trang cho báo cáo tổng quan, luồng dữ liệu, nạp tệp hoặc nối API, giám sát và quản trị mô hình.
-[Hướng dẫn cổng điều hành](docs/05-how-to-run/cong-dieu-hanh.md).
+**Cổng điều hành: trang Tổng quan** (ảnh chụp bằng Chrome headless, dữ liệu mô phỏng)
 
-**Trang demo bảo vệ:** mở Docker Desktop, chạy `start_demo_web.bat`, rồi truy cập
-<http://127.0.0.1:8050>. Có tổng quan kiến trúc, phát đợt đơn có nhãn vào Kafka,
-đối chiếu Lake/Warehouse/quarantine, thử gửi lại chống trùng, dự báo và tồn kho.
-[Hướng dẫn vận hành demo web](docs/05-how-to-run/demo-web.md).
-[Kịch bản và lời dẫn bảo vệ riêng](docs/05-how-to-run/kich-ban-bao-ve-demo.md).
+![Cổng điều hành](docs/assets/cong-dieu-hanh-tong-quan.png)
+
+**Power BI: trang Sức khỏe tồn kho** (ảnh chụp từ Power BI Desktop)
+
+![Power BI](docs/assets/power-bi-suc-khoe-ton-kho.png)
+
+---
+
+## 6. Chạy thử
+
+**Cần có:** Docker Desktop (nên dành cho Docker từ 6 GB RAM trở lên) và Python 3.12 (để chạy producer và các script).
 
 ```powershell
-# Tạo file .env từ file mẫu (không commit .env lên Git)
+# 1. Cấu hình (không commit .env lên Git)
 Copy-Item .env.example .env
 
-# Môi trường Python cho producer/consumer, ETL, training
+# 2. Môi trường Python
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -r requirements.txt
 
-# Khởi tạo warehouse trên PostgreSQL; lệnh này không xóa dữ liệu
-docker compose up -d postgres
-python scripts/init_warehouse.py
+# 3. Bật toàn bộ stack (lần đầu sẽ build image)
+docker compose --profile demo up -d --build
+docker compose --profile demo ps
 
-# Khởi động các hạ tầng còn lại
-docker compose up -d --build
-docker compose ps
+# 4. Phát đơn mô phỏng vào Kafka
+python ingestion/producer.py
+
+# 5. Tắt mà vẫn giữ dữ liệu
+docker compose --profile demo stop
 ```
 
-`pipeline-worker` tự chạy hai Kafka consumer và ETL. Power BI Import đọc trực tiếp PostgreSQL sau Refresh. CSV dự phòng chạy riêng bằng `docker compose --profile backup run --rm csv-backup`. Producer và training/đăng ký model là tác vụ riêng; không chạy thêm consumer/ETL thủ công cùng worker. Xem [hướng dẫn luồng chính](docs/05-how-to-run/core-pipeline.md). `/health` xác nhận tiến trình API còn sống; `/ready` chỉ trả HTTP 200 khi model ML và lịch sử warehouse sẵn sàng.
+Trên Windows có thể chạy `start_portal.bat` thay cho bước 3.
 
-Hướng dẫn chi tiết từng bước cho từng giai đoạn:
-- Tuần 2 (Hạ tầng Docker & Kafka): xem [docs/05-how-to-run/how-to-run-week2.md](docs/05-how-to-run/how-to-run-week2.md).
-- Tuần 3 (Data Lake MinIO, Star Schema & Pipeline ETL): xem [docs/05-how-to-run/how-to-run-week3.md](docs/05-how-to-run/how-to-run-week3.md).
-- Tuần 4 (EDA & Ma trận 9 ô ABC/XYZ): xem [docs/05-how-to-run/how-to-run-week4.md](docs/05-how-to-run/how-to-run-week4.md), [notebooks/eda.ipynb](notebooks/eda.ipynb), [notebooks/abc_xyz_classification.ipynb](notebooks/abc_xyz_classification.ipynb), và báo cáo [docs/06-weekly-progress/tuan-04.md](docs/06-weekly-progress/tuan-04.md).
-- Tuần 5 (MLflow Tracking, Feature Store & Baseline Models): xem [docs/05-how-to-run/how-to-run-week5.md](docs/05-how-to-run/how-to-run-week5.md) và báo cáo [docs/06-weekly-progress/tuan-05.md](docs/06-weekly-progress/tuan-05.md).
-- Tuần 6 (Deep Learning LSTM/GRU, Optuna Tuning, Đối chiếu ABC/XYZ & Model Registry): xem [docs/05-how-to-run/how-to-run-week6.md](docs/05-how-to-run/how-to-run-week6.md) và báo cáo [docs/06-weekly-progress/tuan-06.md](docs/06-weekly-progress/tuan-06.md).
-- Tuần 7 (Model Serving FastAPI & Nghiệp vụ Quản trị Tồn kho Safety Stock/ROP): xem [docs/05-how-to-run/how-to-run-week7.md](docs/05-how-to-run/how-to-run-week7.md) và báo cáo [docs/06-weekly-progress/tuan-07.md](docs/06-weekly-progress/tuan-07.md).
-- Tuần 8 (Giám sát Prometheus/Grafana, Evidently Data Drift & Tái huấn luyện Closed-Loop): xem [docs/05-how-to-run/how-to-run-week8.md](docs/05-how-to-run/how-to-run-week8.md) và báo cáo [docs/06-weekly-progress/tuan-08.md](docs/06-weekly-progress/tuan-08.md).
-- Tuần 9 (Power BI Executive Dashboard, DAX Measures & Thực nghiệm Kiểm thử tải Locust): xem [docs/05-how-to-run/how-to-run-week9.md](docs/05-how-to-run/how-to-run-week9.md) và báo cáo [docs/06-weekly-progress/tuan-09.md](docs/06-weekly-progress/tuan-09.md).
-- Tuần 10 (Tổng kết Toàn diện, Nghiệm thu Hệ thống & Kịch bản Bảo vệ ĐATN): xem [docs/05-how-to-run/how-to-run-week10.md](docs/05-how-to-run/how-to-run-week10.md) và báo cáo [docs/06-weekly-progress/tuan-10.md](docs/06-weekly-progress/tuan-10.md).
-- **Báo cáo Cơ sở Lý thuyết & Công nghệ Toàn diện**: xem [docs/00-architecture-overview/cong_nghe_ly_thuyet.md](docs/00-architecture-overview/cong_nghe_ly_thuyet.md).
-- **Kiểm thử Hiệu năng Luồng Dữ liệu**: xem [docs/03-testing-and-benchmark/bao_cao_kiem_thu_hieu_nang_lan_1.md](docs/03-testing-and-benchmark/bao_cao_kiem_thu_hieu_nang_lan_1.md).
-- **Nhật ký Khắc phục Lỗi & Tối ưu hóa Luồng (Changelog)**: xem [docs/04-pipeline-updates/lan-01-khac-phuc-loi-va-toi-uu-luong.md](docs/04-pipeline-updates/lan-01-khac-phuc-loi-va-toi-uu-luong.md).
-- **Báo cáo Sửa lỗi & Tối ưu Hệ thống Lần 2 (rà soát end-to-end)**: xem [docs/04-pipeline-updates/lan-02-sua-loi-va-toi-uu-he-thong.md](docs/04-pipeline-updates/lan-02-sua-loi-va-toi-uu-he-thong.md).
-- **Báo cáo Khắc phục Lần 3 (rà soát liên kết và vận hành)**: xem [docs/04-pipeline-updates/lan-03-e2e-remediation-2026-10-09.md](docs/04-pipeline-updates/lan-03-e2e-remediation-2026-10-09.md).
-- **Báo cáo kiểm thử hệ thống mới nhất (76 pytest đạt)**: xem [docs/03-testing-and-benchmark/test_report_2026-10-10.md](docs/03-testing-and-benchmark/test_report_2026-10-10.md).
-- **Báo cáo nâng cấp Lần 4 — data readiness và cảnh báo supervisor**: xem [docs/04-pipeline-updates/lan-04-training-data-readiness-2026-10-10.md](docs/04-pipeline-updates/lan-04-training-data-readiness-2026-10-10.md).
+> Không dùng `docker compose down -v`: lệnh này xóa volume của Kafka, ZooKeeper và PostgreSQL, tức là xóa hết dữ liệu.
+> Không chạy consumer hoặc ETL thủ công khi `pipeline-worker` đang chạy.
 
-> **Trạng thái kiểm chứng ngày 2026-10-10:** 76 pytest đạt; Docker `/ready` trả 200 với model ML v2 từ Registry và lịch sử CSV đến 2026-08-11. Model vẫn ở `Staging` vì WAPE 126,08%; không xem readiness là tiêu chí chất lượng Production. Nhánh thiếu dữ liệu có 4 unit test, status API/Prometheus alert đã được cấu hình; webhook bên ngoài chưa được xác nhận vì chưa cấu hình URL.
+| Địa chỉ | Dịch vụ |
+|---|---|
+| <http://localhost:8060> | Cổng điều hành |
+| <http://localhost:8000/docs> | API dự báo (FastAPI) |
+| <http://localhost:5000> | MLflow |
+| <http://localhost:3000> | Grafana |
+| <http://localhost:9090> | Prometheus |
+| <http://localhost:9001> | MinIO Console |
+| <http://localhost:8050> | Trang demo FlowLab |
 
-> **Bản sửa ngày 2026-10-12:** 96 pytest đạt và 8 kiểm tra SQL trên PostgreSQL cô lập (PGlite). Đã sửa partition hỗn hợp, provenance retraining/forecast, ABC/XYZ và lỗi đọc MinIO bị che. Docker Desktop hiện lỗi socket `sailor-ingest.sock`, nên migration và kiểm chứng runtime Docker chưa được thực hiện. Xem [hướng dẫn áp dụng bản sửa](docs/04-pipeline-updates/lan-05-pipeline-integrity-2026-10-12.md).
+Một số lệnh thường dùng:
 
-> **Kiểm chứng runtime 2026-10-13:** Migration đã áp dụng và 9 dịch vụ Docker đang chạy. Kafka → MinIO → ETL đạt đối soát 64 message/32 đơn; training, Registry và reload đã thử thật trên model E2E riêng; API chính vẫn phục vụ v2 Staging. 97 pytest đạt. GET inventory toàn catalog mất 23,312 giây và các SKU lịch sử còn dùng tồn kho demo; chất lượng model chưa đủ Production. Xem [báo cáo runtime](docs/03-testing-and-benchmark/runtime_e2e_report_2026-10-13.md).
+```powershell
+python -m pytest -q                                   # kiểm thử
+python scripts/check_continuous_pipeline.py           # kiểm tra end-to-end có nhãn
+python scripts/check_replay_determinism.py            # gửi lại cùng dữ liệu, so kết quả
+python scripts/check_fault_recovery.py                # thử dừng PostgreSQL / MinIO / worker
+python -m warehouse.reporting.mart --full             # làm mới toàn bộ data mart
+```
 
-## 7. Minh bạch sử dụng AI
+Các bước huấn luyện, đăng ký mô hình và xử lý sự cố: xem [Hướng dẫn vận hành](docs/05-how-to-run/core-pipeline.md) và [Hướng dẫn cổng điều hành](docs/05-how-to-run/cong-dieu-hanh.md).
 
-Theo yêu cầu của Cẩm nang ĐATN, các phần có sử dụng AI hỗ trợ (Claude) sẽ được ghi chú
-rõ trong `docs/` và trong commit message tương ứng, phân biệt rõ với phần tự thực hiện.
+---
 
-## 8. Tác giả
+## 7. Cấu trúc thư mục
 
-- Sinh viên thực hiện: _(điền tên)_
-- GVHD: _(điền tên)_
-- Khóa/Lớp: _(điền thông tin)_
+```text
+streaming-mlops-ecommerce/
+├── data_simulator/      # Bộ giả lập đơn hàng hai sàn và nhật ký tồn kho
+├── ingestion/           # Producer, consumer Kafka -> MinIO và Kafka -> PostgreSQL
+├── warehouse/           # Hợp đồng dữ liệu, DDL, ETL, lớp báo cáo bi và mart
+├── ml/                  # Đặc trưng, huấn luyện, so sánh, đăng ký mô hình
+├── serving/             # API dự báo FastAPI và logic tồn kho
+├── monitoring/          # Prometheus, Grafana, Alertmanager, kiểm tra drift
+├── portal/              # Cổng điều hành (http://localhost:8060)
+├── demo_web/            # Trang demo FlowLab (http://localhost:8050)
+├── powerbi/             # Báo cáo Power BI dạng PBIP và đặc tả
+├── scripts/             # Worker, dự báo theo lô, backfill, kiểm tra vận hành
+├── tests/               # Kiểm thử tự động
+├── notebooks/           # Khám phá dữ liệu, phân loại ABC/XYZ
+├── docs/                # Thiết kế, hướng dẫn vận hành, nhật ký thay đổi, báo cáo
+└── docker-compose.yml
+```
+
+Bản đồ chi tiết từng tính năng → tệp → hàm: [docs/ban-do-ma-nguon.md](docs/ban-do-ma-nguon.md).
+
+---
+
+## 8. Giới hạn và hướng phát triển
+
+| Giới hạn hiện tại | Hướng phát triển |
+|---|---|
+| Dữ liệu là mô phỏng theo cấu trúc bộ mẫu ẩn danh, có cả các lượt thử tải | Nối API thật của sàn qua cổng điều hành (đã có sẵn khung kéo/nhận API) |
+| Sai số dự báo còn cao (WAPE khoảng 77%): nhu cầu theo từng SKU thưa và nhiều ngày bằng 0 | Thử các mô hình cho nhu cầu thưa (Croston/SBA/TSB, Hurdle; đã có bản thử offline trong `serving/app/sparse_demand.py`) |
+| Huấn luyện, triển khai và kiểm tra drift chạy thủ công | Lập lịch huấn luyện lại khi có drift, vẫn giữ cổng chất lượng |
+| Hàng đang về (`incoming_stock`) được thu nhưng chưa đưa vào công thức đặt hàng | Trừ hàng đang về khỏi lượng đề xuất |
+| Số tệp trong MinIO và checkpoint tăng theo thời gian (giữ lại để làm bằng chứng) | Gộp tệp nhỏ, đặt vòng đời lưu trữ, rút gọn checkpoint |
+| Cổng dịch vụ mở trong mạng nội bộ, mật khẩu mặc định (bản phát triển trên máy cá nhân) | Đặt mật khẩu riêng, chỉ mở cổng cần thiết trước khi triển khai thật |
+
+---
+
+## 9. Tài liệu
+
+| Tài liệu | Nội dung |
+|---|---|
+| [docs/ban-do-ma-nguon.md](docs/ban-do-ma-nguon.md) | Tính năng nào nằm ở tệp và hàm nào |
+| [docs/05-how-to-run/core-pipeline.md](docs/05-how-to-run/core-pipeline.md) | Vận hành pipeline và xử lý sự cố |
+| [docs/05-how-to-run/cong-dieu-hanh.md](docs/05-how-to-run/cong-dieu-hanh.md) | Hướng dẫn cổng điều hành |
+| [warehouse/README.md](warehouse/README.md) | Schema kho dữ liệu |
+| [powerbi/dac-ta-bao-cao-quan-ly.md](powerbi/dac-ta-bao-cao-quan-ly.md) | Đặc tả báo cáo Power BI |
+| [docs/04-pipeline-updates/](docs/04-pipeline-updates/) | Nhật ký từng lần thay đổi |
+| [docs/07-bao-cao-do-an/](docs/07-bao-cao-do-an/) | Báo cáo đồ án và bằng chứng kiểm chứng |
+| [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) | Công thức, schema và lịch sử dự án |
+
+## Minh bạch sử dụng AI
+
+Đồ án có sử dụng công cụ AI hỗ trợ lập trình (Antigravity, Codex, Claude Code). Commit có AI hỗ trợ được đánh dấu `[AI-assisted]`. Mỗi nhật ký thay đổi trong `docs/` có mục "Minh bạch sử dụng AI", tách phần AI hỗ trợ khỏi phần sinh viên tự thực hiện.

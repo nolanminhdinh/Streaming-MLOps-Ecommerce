@@ -250,6 +250,7 @@ Biến môi trường bật test PostgreSQL thật: `RUN_PIPELINE_COMPLETION_PG=
 | Thư mục | Nội dung |
 |---|---|
 | [docs/](./) | Tài liệu thiết kế, nhật ký thay đổi (`04-pipeline-updates/`), hướng dẫn chạy (`05-how-to-run/`), báo cáo đồ án (`07-bao-cao-do-an/`) |
+| [docs/assets/](assets/) | Sơ đồ kiến trúc và ảnh giao diện dùng trong README; sơ đồ dựng lại bằng `build_diagram.js` |
 | `output/` | Kết quả và bằng chứng do script sinh ra (ảnh, số đo) |
 | `notebooks/` | Notebook khám phá dữ liệu |
 | `tmp/`, `Tai_lieu_chat_DATN_2026-11-08/` | Bản sao tài liệu cũ, không phải mã đang dùng (có test trùng tên, nên pytest chỉ tìm trong `tests/`) |
