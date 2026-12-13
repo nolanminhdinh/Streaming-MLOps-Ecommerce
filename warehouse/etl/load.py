@@ -1,14 +1,16 @@
-"""
-load.py
--------
-Tầng Load: nạp dữ liệu đã transform vào Star Schema trên PostgreSQL.
+"""Bước 3 của ETL (Load): ghi đơn hàng đã kiểm định vào kho dữ liệu PostgreSQL (lược đồ hình sao).
+
+Kho tổ chức theo "lược đồ hình sao": bảng sự kiện Fact_Orders ở giữa (mỗi dòng là một dòng hàng
+trong một đơn), xung quanh là các bảng chiều mô tả: sản phẩm (Dim_Products), cửa hàng (Dim_Shops),
+địa lý (Dim_Geography), ngày (Dim_Dates), thanh toán (Dim_Payment), đơn vị vận chuyển (Dim_Carriers).
+Fact_Orders chỉ lưu "khóa" (số nguyên) trỏ tới các bảng chiều.
 
 Quy trình:
-  1. Upsert Dim_Products, Dim_Shops, Dim_Geography, Dim_Payment, Dim_Carriers.
-  2. Lookup khóa dimension (product_key, shop_key, ...).
-  3. Insert vào Fact_Orders.
-
-Tuần 3: Tầng Load của pipeline ETL.
+  1. Thêm mới / cập nhật các bảng chiều, rồi lấy bảng tra từ giá trị sang khóa (ví dụ SKU -> product_key).
+  2. Đổi mỗi dòng đơn sang các khóa đó.
+  3. Ghi vào Fact_Orders theo kiểu "upsert": dòng mới thì chèn, dòng đã có (cùng mã đơn, sàn, mã dòng)
+     thì cập nhật, nhưng chỉ khi bản tin mới hơn bản đang lưu. Nhờ vậy gửi lại cùng dữ liệu
+     nhiều lần vẫn cho đúng một kết quả.
 """
 
 import logging
@@ -21,7 +23,7 @@ from sqlalchemy import create_engine, text
 
 load_dotenv()
 
-# ─── Cấu hình ───
+# ─── Cấu hình kết nối PostgreSQL (đọc từ .env; mặc định khớp docker-compose.yml) ───
 PG_USER = os.getenv("POSTGRES_USER", "ecom")
 PG_PASS = os.getenv("POSTGRES_PASSWORD", "ecom_password")
 PG_HOST = os.getenv("POSTGRES_HOST", "localhost")
@@ -34,18 +36,19 @@ logger = logging.getLogger("etl.load")
 
 
 def get_engine():
+    """Tạo đối tượng kết nối (engine) tới kho dữ liệu PostgreSQL."""
     return create_engine(DATABASE_URL)
 
 
 def _clean_val(val, default=None):
-    """Sanitize nullable values from pandas to None instead of float NaN."""
+    """Đổi giá trị rỗng kiểu pandas (NaN, None, chuỗi "nan") thành `default`; giá trị khác giữ nguyên."""
     if val is None or pd.isna(val) or str(val).lower() == "nan":
         return default
     return val
 
 
 def _clean_ts(val):
-    """Sanitize datetime/timestamp values from pandas to python datetime or None."""
+    """Đổi giá trị thời gian kiểu pandas thành datetime của Python; rỗng hoặc không đọc được thì trả về None."""
     if val is None or pd.isna(val) or str(val).lower() == "nan":
         return None
     if isinstance(val, (datetime, pd.Timestamp)):
@@ -57,7 +60,11 @@ def _clean_ts(val):
         return None
 
 def _first_known(df: pd.DataFrame, keys: list, columns: list) -> pd.DataFrame:
-    """Một dòng cho mỗi khóa; mỗi cột lấy giá trị đầu tiên có thật trong lô, không để dòng thiếu che dòng có."""
+    """Gom bảng về một dòng cho mỗi khóa; mỗi cột lấy giá trị đầu tiên thật sự có trong lô.
+
+    Ví dụ trong lô có hai dòng cùng SKU, dòng đầu thiếu tên sản phẩm, dòng sau có tên: kết quả lấy tên
+    của dòng sau, thay vì để dòng thiếu che mất dòng có.
+    """
     known = df[keys + columns].dropna(subset=keys[:1]).copy()
     for column in columns:
         known[column] = known[column].map(lambda v: None if _clean_val(v) is None or not str(v).strip() else v).astype(object)
@@ -65,10 +72,12 @@ def _first_known(df: pd.DataFrame, keys: list, columns: list) -> pd.DataFrame:
 
 
 def upsert_dim_products(engine, df: pd.DataFrame) -> dict:
-    """Upsert Dim_Products, trả về mapping sku → product_key.
+    """Thêm mới / cập nhật bảng sản phẩm Dim_Products; trả về bảng tra {SKU: product_key}.
 
-    Tên và khối lượng là trường tùy chọn (TikTok Shop không gửi khối lượng, tệp tải lên có thể thiếu cột tên):
-    thiếu thì giữ giá trị đang có, chỉ dùng giá trị mặc định khi SKU lần đầu xuất hiện."""
+    Tên và khối lượng không bắt buộc (TikTok Shop không gửi khối lượng, tệp tải lên có thể thiếu cột tên):
+    thiếu thì giữ giá trị đang có trong kho; chỉ khi SKU xuất hiện lần đầu mới dùng mặc định
+    (tên = mã SKU, khối lượng 0,1 kg). Giá vốn (unit_cost) luôn lấy theo đơn mới nhất.
+    """
     skus = _first_known(df, ["sku"], ["product_name", "category", "original_price", "weight_kg"])
     records = [
         {
@@ -94,7 +103,7 @@ def upsert_dim_products(engine, df: pd.DataFrame) -> dict:
                     updated_at = NOW()
             """), records)
 
-        # Fetch mapping
+        # Đọc lại toàn bộ bảng để có bảng tra SKU -> khóa (gồm cả SKU vừa thêm).
         result = conn.execute(text("SELECT sku, product_key FROM Dim_Products"))
         mapping = {r[0]: r[1] for r in result}
 
@@ -103,7 +112,10 @@ def upsert_dim_products(engine, df: pd.DataFrame) -> dict:
 
 
 def upsert_dim_shops(engine, df: pd.DataFrame) -> dict:
-    """Upsert Dim_Shops, trả về mapping (shop_id, platform) → shop_key."""
+    """Thêm mới / cập nhật bảng cửa hàng Dim_Shops; trả về bảng tra {(mã cửa hàng, sàn): shop_key}.
+
+    Tên cửa hàng thiếu thì giữ tên đang có; cửa hàng mới mà không có tên thì đặt tạm là "Shop".
+    """
     shops = _first_known(df, ["platform", "shop_id"], ["shop_name"])
     records = [
         {
@@ -131,7 +143,7 @@ def upsert_dim_shops(engine, df: pd.DataFrame) -> dict:
 
 
 def upsert_dim_geography(engine, df: pd.DataFrame) -> dict:
-    """Upsert Dim_Geography, trả về mapping (state, city, district) → geo_key."""
+    """Thêm địa chỉ mới vào bảng địa lý Dim_Geography; trả về bảng tra {(tỉnh, thành phố, quận): geo_key}."""
     geos = df[["state", "city", "district", "country"]].dropna(subset=["state"]).drop_duplicates(
         subset=["state", "city", "district"]
     )
@@ -162,7 +174,7 @@ def upsert_dim_geography(engine, df: pd.DataFrame) -> dict:
 
 
 def _classify_region(state: str) -> str:
-    """Phân vùng tỉnh/TP thành Bắc/Trung/Nam."""
+    """Xếp tỉnh/thành vào miền Bắc, Trung hoặc Nam; tỉnh không có trong hai danh sách dưới được coi là miền Bắc."""
     south = {"TP.HCM", "Bình Dương", "Đồng Nai", "Long An", "Cần Thơ",
              "Bà Rịa - Vũng Tàu", "Tây Ninh", "Bến Tre", "Tiền Giang",
              "An Giang", "Kiên Giang", "Vĩnh Long", "Trà Vinh",
@@ -181,7 +193,11 @@ def _classify_region(state: str) -> str:
 
 
 def ensure_dim_dates(conn, dates):
-    """Extend the calendar for actual event dates, in the caller's transaction."""
+    """Thêm vào bảng lịch Dim_Dates những ngày còn thiếu (ngày của các đơn/ảnh chụp đang ghi).
+
+    Chạy trong giao dịch của nơi gọi. Mỗi ngày có thứ, tuần, tháng, quý, năm, cờ cuối tuần và cờ ngày
+    sale đôi (ngày trùng tháng). Ngày đã có thì bỏ qua.
+    """
     rows = [{"day": value} for value in sorted({value for value in dates if value is not None and pd.notna(value)})]
     if rows:
         conn.execute(text("""
@@ -197,7 +213,7 @@ def ensure_dim_dates(conn, dates):
 
 
 def lookup_dim_dates(engine, dates: list) -> dict:
-    """Lookup Dim_Dates, trả về mapping date → date_key."""
+    """Bảo đảm các ngày đã có trong Dim_Dates rồi trả về bảng tra {ngày: date_key}."""
     with engine.begin() as conn:
         ensure_dim_dates(conn, dates)
         result = conn.execute(text("SELECT full_date, date_key FROM Dim_Dates"))
@@ -206,7 +222,7 @@ def lookup_dim_dates(engine, dates: list) -> dict:
 
 
 def lookup_dim_payment(engine) -> dict:
-    """Lookup Dim_Payment, trả về mapping payment_method → payment_key."""
+    """Bảng tra {phương thức thanh toán: payment_key} (bảng Dim_Payment được tạo sẵn, ETL không thêm mới)."""
     with engine.begin() as conn:
         result = conn.execute(text("SELECT payment_method, payment_key FROM Dim_Payment"))
         mapping = {r[0]: r[1] for r in result}
@@ -214,7 +230,7 @@ def lookup_dim_payment(engine) -> dict:
 
 
 def upsert_dim_carriers(engine, df: pd.DataFrame) -> dict:
-    """Upsert Dim_Carriers, trả về mapping carrier_name → carrier_key."""
+    """Thêm đơn vị vận chuyển mới vào Dim_Carriers; trả về bảng tra {tên đơn vị: carrier_key}."""
     carriers = [{"name": name} for name in df["carrier_name"].dropna().unique()]
 
     with engine.begin() as conn:
@@ -233,7 +249,7 @@ def upsert_dim_carriers(engine, df: pd.DataFrame) -> dict:
 
 
 # ─────────────────────────────────────────────────────────────
-# 2. LOAD FACT TABLE
+# 2. GHI BẢNG SỰ KIỆN Fact_Orders
 # ─────────────────────────────────────────────────────────────
 
 def load_fact_orders(
@@ -247,11 +263,10 @@ def load_fact_orders(
     carrier_map: dict,
     batch_size: int = 5000,
 ) -> int:
-    """
-    Load dữ liệu vào Fact_Orders theo từng batch tối ưu bộ nhớ và số lượng tham số.
+    """Ghi các dòng đơn vào Fact_Orders, mỗi lượt tối đa batch_size dòng; trả về số dòng đã chèn hoặc cập nhật.
 
-    Resolve foreign keys từ dimension mappings, insert batch.
-    Returns: số rows đã insert.
+    Mỗi dòng được đổi sang khóa của các bảng chiều. Thiếu khóa sản phẩm hoặc khóa ngày thì báo lỗi
+    (không ghi dòng thiếu thông tin bắt buộc). Khóa cửa hàng, địa lý, thanh toán, vận chuyển được phép rỗng.
     """
     if df.empty:
         return 0
@@ -260,12 +275,12 @@ def load_fact_orders(
     rows_to_insert = []
 
     for row in records:
-        # Resolve dimension keys
+        # Đổi giá trị sang khóa của các bảng chiều.
         product_key = product_map.get(row.get("sku"))
         shop_key = shop_map.get((row.get("shop_id") or "", row.get("platform")))
         geo_key = geo_map.get((row.get("state"), row.get("city"), row.get("district")))
 
-        # Date key
+        # Khóa ngày theo ngày đặt hàng (giờ Việt Nam).
         order_date = row.get("order_date")
         date_key = date_map.get(order_date) if order_date else None
         if product_key is None or date_key is None:
@@ -306,6 +321,7 @@ def load_fact_orders(
             "shipped_time": _clean_ts(row.get("shipped_time")),
             "completed_time": _clean_ts(row.get("completed_time")),
             "cancel_time": _clean_ts(row.get("cancel_time")),
+            # Lúc cập nhật ở nguồn; nguồn không gửi thì lấy mốc muộn nhất trong vòng đời đơn.
             "source_updated_at": _clean_ts(row.get("source_updated_at")) or max(
                 (_clean_ts(row.get(key)) for key in ("create_time", "pay_time", "shipped_time", "completed_time", "cancel_time")
                  if _clean_ts(row.get(key)) is not None), default=None),
@@ -314,6 +330,9 @@ def load_fact_orders(
     if not rows_to_insert:
         return 0
 
+    # Chèn dòng mới; nếu (mã đơn, sàn, mã dòng) đã có thì cập nhật. Điều kiện WHERE ở cuối: chỉ cập nhật khi
+    # bản tin mới có thời điểm cập nhật không cũ hơn bản đang lưu, để bản tin cũ đến muộn không ghi đè.
+    # Các mốc thời gian dùng COALESCE: bản tin mới thiếu mốc nào thì giữ mốc đã có.
     insert_stmt = text("""
         INSERT INTO Fact_Orders (
             product_key, shop_key, geo_key, date_key, payment_key, carrier_key,
@@ -369,6 +388,7 @@ def load_fact_orders(
                      Fact_Orders.completed_time, Fact_Orders.cancel_time))
     """)
 
+    # Ghi mọi lượt trong cùng một giao dịch: lỗi ở lượt nào thì toàn bộ được hoàn tác.
     total_inserted = 0
     with engine.begin() as conn:
         for i in range(0, len(rows_to_insert), batch_size):
@@ -381,20 +401,18 @@ def load_fact_orders(
 
 
 # ─────────────────────────────────────────────────────────────
-# 3. MAIN LOAD
+# 3. HÀM GHI CHÍNH
 # ─────────────────────────────────────────────────────────────
 
 def load(df: pd.DataFrame, batch_size: int = 5000, engine=None) -> dict:
-    """
-    Pipeline load chính: upsert dimensions → load fact table.
+    """Ghi một bảng đơn đã kiểm định vào kho: cập nhật bảng chiều trước, rồi ghi Fact_Orders.
 
-    Args:
-        df: DataFrame đã transform (output từ transform.py).
-        engine: Optional engine-compatible transaction context; all dimension/fact
-            writes use this context, allowing an enclosing atomic replacement.
-
-    Returns:
-        dict chứa thống kê load.
+    Tham số:
+        df: bảng đơn đã chuẩn hóa và kiểm định.
+        batch_size: số dòng mỗi lượt ghi.
+        engine: kết nối dùng để ghi. Nơi gọi có thể truyền một giao dịch đang mở, khi đó mọi lệnh ghi
+                (bảng chiều và bảng sự kiện) nằm trong giao dịch đó và thành công hoặc hoàn tác cùng nhau.
+    Trả về dict thống kê: trạng thái, số dòng đã ghi, số phần tử trong các bảng chiều.
     """
     if df.empty:
         logger.warning("DataFrame rỗng, bỏ qua load")
@@ -403,7 +421,7 @@ def load(df: pd.DataFrame, batch_size: int = 5000, engine=None) -> dict:
     engine = get_engine() if engine is None else engine
     logger.info("Kết nối PostgreSQL: %s", DATABASE_URL.replace(PG_PASS, "***"))
 
-    # Upsert dimensions
+    # Cập nhật các bảng chiều và lấy bảng tra khóa
     product_map = upsert_dim_products(engine, df)
     shop_map = upsert_dim_shops(engine, df)
     geo_map = upsert_dim_geography(engine, df)
@@ -411,7 +429,7 @@ def load(df: pd.DataFrame, batch_size: int = 5000, engine=None) -> dict:
     payment_map = lookup_dim_payment(engine)
     carrier_map = upsert_dim_carriers(engine, df)
 
-    # Load fact
+    # Ghi bảng sự kiện
     n_loaded = load_fact_orders(
         engine, df,
         product_map, shop_map, geo_map,

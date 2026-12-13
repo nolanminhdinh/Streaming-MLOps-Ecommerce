@@ -1,4 +1,4 @@
-"""Add lossless NiFi error routes in place; never delete processors or queues."""
+"""Thêm đường xử lý lỗi cho luồng NiFi đang chạy (không làm mất bản tin); không xóa processor hay hàng đợi. NiFi nằm ngoài phạm vi nghiệm thu."""
 import json
 import os
 from pathlib import Path

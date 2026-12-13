@@ -1,3 +1,7 @@
+"""Sinh các sơ đồ kiến trúc (docs/*.svg) từ mã Mermaid viết trong tệp này.
+
+Lưu ý: gửi mã sơ đồ tới dịch vụ ngoài mermaid.ink để vẽ, nên cần Internet.
+"""
 import base64
 import json
 import urllib.request
@@ -302,7 +306,7 @@ def render_to_svg(code):
     json_bytes = json.dumps(payload).encode('utf-8')
     # pako deflate
     compressed = zlib.compress(json_bytes, level=9)
-    # mermaid.ink pako format uses urlsafe b64
+    # mermaid.ink nhận mã sơ đồ nén (pako) rồi mã hóa base64 an toàn cho URL
     encoded = base64.urlsafe_b64encode(compressed).decode('utf-8')
     url = f"https://mermaid.ink/svg/pako:{encoded}"
     

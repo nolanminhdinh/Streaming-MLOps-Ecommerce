@@ -1,11 +1,13 @@
+# Alertmanager: nhận cảnh báo từ Prometheus (monitoring/prometheus/alert_rules.yml) và chuyển tiếp.
+# Ở đây chỉ gửi tới bộ nhận nội bộ alert-receiver (không gửi email/chat ra ngoài).
 global:
   resolve_timeout: 1m
 route:
   receiver: local-evidence
   group_by: [alertname]
-  group_wait: 5s
+  group_wait: 5s          # chờ 5 giây để gom các cảnh báo cùng tên trước khi gửi
   group_interval: 30s
-  repeat_interval: 4h
+  repeat_interval: 4h     # cảnh báo vẫn còn thì nhắc lại sau 4 giờ
 receivers:
   - name: local-evidence
     webhook_configs:

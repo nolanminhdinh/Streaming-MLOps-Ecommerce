@@ -1,4 +1,4 @@
-"""Update the deployed NiFi flow in place without deleting processors or queues."""
+"""Cập nhật luồng NiFi đang chạy tại chỗ, không xóa processor hay hàng đợi. NiFi nằm ngoài phạm vi nghiệm thu."""
 import json
 import os
 import time

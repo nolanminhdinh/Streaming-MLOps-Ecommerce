@@ -1,6 +1,6 @@
--- 05_mart_star_schema.sql — Data mart dạng star schema cho báo cáo quản lý (16/11/2026).
+-- 05_mart_star_schema.sql - Tạo data mart (schema mart): các bảng tính sẵn mà Power BI và cổng điều hành đọc.
 --
--- Tầng public là kho tích hợp do pipeline ghi; mart là bảng vật lý tính sẵn cho Power BI,
+-- Tầng public là kho tích hợp do pipeline ghi; mart là bảng vật lý (bảng thật, không phải view) tính sẵn cho Power BI,
 -- được làm mới bởi mart.refresh() (warehouse/reporting/mart_refresh.sql) sau mỗi chu kỳ ETL
 -- và sau mỗi lượt dự báo theo lô. Chạy lại tệp này không xóa dữ liệu.
 --
@@ -15,7 +15,7 @@
 
 CREATE SCHEMA IF NOT EXISTS mart;
 
--- ═══════════ DIMENSIONS ═══════════
+-- ═══════════ BẢNG CHIỀU (mô tả: ngày, sản phẩm, sàn, cửa hàng...) ═══════════
 
 CREATE TABLE IF NOT EXISTS mart.dim_date (
     date_key            INTEGER PRIMARY KEY,
@@ -143,12 +143,12 @@ VALUES (-1, 'unknown', 'unknown', 'unknown', 'Không xác định'),
        (-2, 'not_applicable', 'n/a', 'not_applicable', 'Không dùng dự báo AI')
 ON CONFLICT (model_key) DO NOTHING;
 
--- ═══════════ FACTS ═══════════
+-- ═══════════ BẢNG SỰ KIỆN (số đo: bán, tồn, dự báo, đề xuất) ═══════════
 
--- Giao dịch: một dòng hàng. sales_line_key = public.Fact_Orders.order_fact_id.
+-- fact_sales_line: mỗi dòng là một dòng hàng của đơn. sales_line_key lấy đúng public.Fact_Orders.order_fact_id.
 CREATE TABLE IF NOT EXISTS mart.fact_sales_line (
     sales_line_key   BIGINT PRIMARY KEY,
-    order_id         TEXT NOT NULL,                 -- degenerate dimension
+    order_id         TEXT NOT NULL,                 -- mã đơn giữ thẳng trong bảng sự kiện (không cần bảng chiều riêng)
     order_date_key   INTEGER NOT NULL REFERENCES mart.dim_date(date_key),
     product_key      INTEGER NOT NULL REFERENCES mart.dim_product(product_key),
     platform_key     SMALLINT NOT NULL REFERENCES mart.dim_platform(platform_key),
@@ -170,7 +170,7 @@ CREATE INDEX IF NOT EXISTS ix_mart_sales_line_date ON mart.fact_sales_line(order
 CREATE INDEX IF NOT EXISTS ix_mart_sales_line_product_date ON mart.fact_sales_line(product_key, order_date_key);
 CREATE INDEX IF NOT EXISTS ix_mart_sales_line_order ON mart.fact_sales_line(platform_key, order_id);
 
--- Accumulating snapshot: một đơn, cập nhật khi đơn đi qua các mốc.
+-- fact_sales_order: mỗi đơn một dòng, được cập nhật dần khi đơn đi qua các mốc (thanh toán, giao, hoàn tất, hủy).
 CREATE TABLE IF NOT EXISTS mart.fact_sales_order (
     order_key            BIGINT PRIMARY KEY,         -- order_fact_id nhỏ nhất của đơn
     order_id             TEXT NOT NULL,
@@ -200,24 +200,24 @@ CREATE TABLE IF NOT EXISTS mart.fact_sales_order (
     discount_amount      NUMERIC(16, 2) NOT NULL,
     platform_fees        NUMERIC(16, 2) NOT NULL,
     shipping_fee         NUMERIC(16, 2) NOT NULL,
-    has_header_conflict  BOOLEAN NOT NULL,           -- các dòng khác ngày/shop/địa lý/trạng thái hủy
+    has_header_conflict  BOOLEAN NOT NULL,           -- TRUE khi các dòng của cùng đơn lệch nhau về ngày/cửa hàng/địa lý/trạng thái hủy
     UNIQUE (platform_key, order_id)
 );
 CREATE INDEX IF NOT EXISTS ix_mart_sales_order_date ON mart.fact_sales_order(order_date_key);
 
--- Periodic snapshot: tồn kho SKU × ngày (kho trung tâm).
+-- fact_inventory_daily: tồn kho mỗi SKU mỗi ngày (kho trung tâm), mỗi (SKU, ngày) một dòng.
 CREATE TABLE IF NOT EXISTS mart.fact_inventory_daily (
     product_key          INTEGER NOT NULL REFERENCES mart.dim_product(product_key),
     snapshot_date_key    INTEGER NOT NULL REFERENCES mart.dim_date(date_key),
     on_hand              INTEGER NOT NULL CHECK (on_hand >= 0),
     lead_time_days       INTEGER,
     snapshot_at          TIMESTAMP,              -- giờ Việt Nam (thời điểm sự kiện tồn kho)
-    snapshot_time_known  BOOLEAN NOT NULL,
+    snapshot_time_known  BOOLEAN NOT NULL,        -- FALSE: nguồn cũ không gửi giờ chụp, chỉ biết ngày
     source_loaded_at     TIMESTAMP,
     PRIMARY KEY (product_key, snapshot_date_key)
 );
 
--- Dự báo: giữ MỌI dự báo của MỌI phiên bản để so sánh phiên bản trên cùng SKU × ngày × tầm dự báo.
+-- fact_demand_forecast: giữ MỌI dự báo của MỌI phiên bản mô hình để so sánh các phiên bản trên cùng SKU x ngày x tầm dự báo.
 -- Thực tế được ghi kèm khi ngày mục tiêu đã xác nhận đủ dữ liệu.
 CREATE TABLE IF NOT EXISTS mart.fact_demand_forecast (
     forecast_key          BIGINT PRIMARY KEY,         -- public.Fact_Forecast_Predictions.forecast_id
@@ -225,7 +225,7 @@ CREATE TABLE IF NOT EXISTS mart.fact_demand_forecast (
     target_date_key       INTEGER NOT NULL REFERENCES mart.dim_date(date_key),
     issued_date_key       INTEGER NOT NULL REFERENCES mart.dim_date(date_key),   -- ngày cuối lịch sử đầu vào
     model_key             INTEGER NOT NULL REFERENCES mart.dim_model(model_key),
-    horizon_days          SMALLINT NOT NULL CHECK (horizon_days >= 1),
+    horizon_days          SMALLINT NOT NULL CHECK (horizon_days >= 1),   -- dự báo trước bao nhiêu ngày (1 = ngày kế tiếp)
     predicted_quantity    NUMERIC(14, 3) NOT NULL CHECK (predicted_quantity >= 0),
     lower_bound           NUMERIC(14, 3),
     upper_bound           NUMERIC(14, 3),
@@ -238,7 +238,7 @@ CREATE TABLE IF NOT EXISTS mart.fact_demand_forecast (
 CREATE INDEX IF NOT EXISTS ix_mart_forecast_target ON mart.fact_demand_forecast(product_key, target_date_key);
 CREATE INDEX IF NOT EXISTS ix_mart_forecast_model ON mart.fact_demand_forecast(model_key, horizon_days);
 
--- Periodic snapshot: đề xuất đặt hàng nhà cung cấp SKU × ngày đánh giá.
+-- fact_replenishment_daily: đề xuất đặt hàng nhà cung cấp cho mỗi SKU x ngày đánh giá (giữ lịch sử, không bao giờ bị xóa sạch).
 -- Dòng của hôm nay được cập nhật theo dữ liệu mới; từ ngày hôm sau dòng đó không bị ghi lại nữa.
 CREATE TABLE IF NOT EXISTS mart.fact_replenishment_daily (
     product_key              INTEGER NOT NULL REFERENCES mart.dim_product(product_key),
@@ -250,15 +250,15 @@ CREATE TABLE IF NOT EXISTS mart.fact_replenishment_daily (
     lead_time_days           INTEGER NOT NULL,
     lead_time_defaulted      BOOLEAN NOT NULL,
     service_level            NUMERIC(4, 3) NOT NULL,
-    sigma_daily              NUMERIC(14, 3),
+    sigma_daily              NUMERIC(14, 3),         -- độ lệch chuẩn nhu cầu một ngày (dùng tính tồn kho an toàn)
     avg_daily_demand         NUMERIC(14, 3),
     demand_lead_time         NUMERIC(14, 3),
     forecast_next_7d         NUMERIC(14, 3),
     demand_source            TEXT NOT NULL,          -- ai_forecast / historical_average / no_demand_data
-    safety_stock             NUMERIC(14, 1),
-    reorder_point            NUMERIC(14, 1),
-    order_up_to              NUMERIC(14, 1),
-    days_of_cover            NUMERIC(10, 1),
+    safety_stock             NUMERIC(14, 1),         -- tồn kho an toàn: phần dự phòng khi bán nhiều hơn dự kiến
+    reorder_point            NUMERIC(14, 1),         -- điểm đặt hàng: tồn xuống dưới mức này thì cần đặt thêm
+    order_up_to              NUMERIC(14, 1),         -- mức tồn mục tiêu sau khi hàng về
+    days_of_cover            NUMERIC(10, 1),         -- tồn hiện tại đủ bán bao nhiêu ngày
     action_status            TEXT NOT NULL,          -- CRITICAL / REORDER / OK / NO_DEMAND_DATA
     urgency                  TEXT NOT NULL,
     recommended_order_qty    NUMERIC(14, 1) NOT NULL CHECK (recommended_order_qty >= 0),
@@ -272,11 +272,13 @@ CREATE TABLE IF NOT EXISTS mart.fact_replenishment_daily (
 
 -- ═══════════ TRẠNG THÁI LÀM MỚI ═══════════
 
+-- refresh_state: mốc đã làm mới tới đâu (ví dụ loaded_at, forecast_id lớn nhất), để lần sau chỉ nạp phần mới.
 CREATE TABLE IF NOT EXISTS mart.refresh_state (
     name   TEXT PRIMARY KEY,
     value  TEXT NOT NULL
 );
 
+-- refresh_log: nhật ký mỗi lần làm mới (bắt đầu, kết thúc, chế độ, số dòng).
 CREATE TABLE IF NOT EXISTS mart.refresh_log (
     refresh_id   BIGSERIAL PRIMARY KEY,
     started_at   TIMESTAMPTZ NOT NULL,

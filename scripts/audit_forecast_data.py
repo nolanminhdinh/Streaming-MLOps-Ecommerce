@@ -1,4 +1,4 @@
-"""Read-only audit of the forecast snapshot and optional warehouse source lines."""
+"""Kiểm tra (chỉ đọc) bảng đặc trưng dùng cho dự báo và, nếu chọn, các dòng đơn nguồn trong kho."""
 from pathlib import Path
 import argparse
 import hashlib
@@ -136,7 +136,7 @@ def main():
     if args.warehouse:
         try: report['warehouse']=audit_warehouse(daily)
         except Exception as exc:
-            # Do not print connection URLs or source-row values.
+            # Không in chuỗi kết nối hay giá trị của dòng nguồn ra màn hình.
             report['warehouse']={'status':'unavailable','error_type':type(exc).__name__}
     (out/'data-quality.json').write_text(json.dumps(report,ensure_ascii=False,indent=2,allow_nan=False),encoding='utf-8')
     profiles.to_csv(out/'sku-demand-profile.csv',index=False,encoding='utf-8-sig')

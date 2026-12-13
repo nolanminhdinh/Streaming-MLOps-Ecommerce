@@ -163,7 +163,7 @@ class DriftDetector:
         import random
         random.seed(42)
 
-        # Baseline features: Lags, Rolling demand, Day of Week, Demand
+        # Đặc trưng cơ bản: độ trễ, trung bình trượt, thứ trong tuần, nhu cầu
         reference: Dict[str, List[float]] = {
             "lag_1": [random.gauss(20, 4) for _ in range(n_samples)],
             "lag_7": [random.gauss(19.5, 4.2) for _ in range(n_samples)],

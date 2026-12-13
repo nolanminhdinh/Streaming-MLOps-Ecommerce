@@ -17,6 +17,7 @@ def vn(value: float, digits: int = 0) -> str:
 
 
 def money(value: float) -> str:
+    """Số tiền dạng ngắn: 1,25 tỷ ₫, 603 triệu ₫, 12 nghìn ₫."""
     for size, unit, digits in ((1e9, "tỷ", 2), (1e6, "triệu", 1), (1e3, "nghìn", 0)):
         if abs(value) >= size:
             return f"{vn(value / size, digits)} {unit} ₫"
@@ -24,6 +25,7 @@ def money(value: float) -> str:
 
 
 def short_day(value: date) -> str:
+    """Ngày dạng ngày/tháng."""
     return value.strftime("%d/%m")
 
 
@@ -47,6 +49,7 @@ def drivers(now: dict, before: dict) -> list[dict] | None:
 
 
 def cancel_rate(total: dict) -> float:
+    """Tỷ lệ đơn hủy (đơn vị phần trăm)."""
     return 100 * total["cancelled"] / total["orders"] if total["orders"] else 0.0
 
 

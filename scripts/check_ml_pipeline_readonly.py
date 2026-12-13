@@ -1,7 +1,7 @@
-"""Read ML artifacts, evaluate existing baselines, and optionally inspect live sources.
+"""Đọc các tệp kết quả học máy, đánh giá lại các baseline hiện có, và (nếu chọn) xem nguồn dữ liệu đang chạy.
 
-Does not train, register, reload, or overwrite deployment artifacts.
-Only writes the local aggregate evidence file requested by --audit-date.
+Không huấn luyện, không đăng ký, không nạp lại, không ghi đè tệp triển khai.
+Chỉ ghi một tệp bằng chứng tổng hợp theo --audit-date.
 """
 import argparse
 from datetime import date

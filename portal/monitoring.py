@@ -82,6 +82,7 @@ DISPLAY = {
 
 
 def prometheus(path: str, **params) -> dict:
+    """Gọi HTTP API của Prometheus (/api/v1/<path>) và trả phần data; báo lỗi nếu Prometheus không trả success."""
     response = requests.get(f"{PROMETHEUS_URL}/api/v1/{path}", params=params, timeout=10)
     body = response.json()
     if body.get("status") != "success":
@@ -90,6 +91,7 @@ def prometheus(path: str, **params) -> dict:
 
 
 def panels(span: str) -> dict:
+    """Lấy dữ liệu cho các biểu đồ dựng sẵn của trang Giám sát trong khoảng thời gian `span` (ví dụ 1h, 6h, 24h)."""
     if span not in RANGES:
         raise ValueError("Khoảng thời gian không hợp lệ.")
     seconds, step = RANGES[span]
@@ -158,6 +160,7 @@ def dashboard(span: str) -> dict:
 
 
 def query(expression: str) -> dict:
+    """Chạy một biểu thức PromQL người dùng nhập (ô truy vấn tự do) và trả kết quả tại thời điểm hiện tại."""
     expression = expression.strip()
     if not 1 <= len(expression) <= 2000:
         raise ValueError("Hãy nhập một biểu thức PromQL.")
@@ -170,10 +173,12 @@ def query(expression: str) -> dict:
 
 
 def metric_names() -> list[str]:
+    """Danh sách tên chỉ số Prometheus đang có, dùng để gợi ý trong ô truy vấn (bỏ các chuỗi phụ _bucket, _created)."""
     return [n for n in prometheus("label/__name__/values") if not n.endswith(("_bucket", "_created"))]
 
 
 def alerts() -> dict:
+    """Các luật cảnh báo đang nạp trong Prometheus và trạng thái từng luật (bình thường / đang chờ / đang báo)."""
     rules = [{"name": r["name"], "state": r["state"], "query": r["query"], "for": r.get("duration", 0),
               "severity": (r.get("labels") or {}).get("severity"), "summary": (r.get("annotations") or {}).get("summary")
               or (r.get("annotations") or {}).get("description"),
@@ -188,6 +193,7 @@ def alerts() -> dict:
 
 
 def firing() -> int:
+    """Số cảnh báo đang ở trạng thái báo động (firing)."""
     return len([a for a in prometheus("alerts")["alerts"] if a["state"] == "firing"])
 
 
@@ -221,6 +227,7 @@ def alert_history(limit: int = 20) -> list[dict]:
 def services() -> list[dict]:
     """Kiểm tra từng dịch vụ bằng chính endpoint sức khỏe của nó."""
     def http(url, name, note, link=None, accept=(200,)):
+        """Gọi endpoint sức khỏe của một dịch vụ web, ghi kết quả và thời gian phản hồi."""
         begin = time.monotonic()
         try:
             code = requests.get(url, timeout=4).status_code
@@ -229,6 +236,7 @@ def services() -> list[dict]:
             return {"name": name, "ok": False, "note": note, "link": link, "error": type(exc).__name__}
 
     def kafka():
+        """Kafka không có endpoint HTTP: thử mở kết nối TCP tới broker."""
         host, port = KAFKA.split(",")[0].rsplit(":", 1)
         begin = time.monotonic()
         try:
@@ -238,6 +246,7 @@ def services() -> list[dict]:
             return {"name": "Kafka", "ok": False, "note": "Nhận và giữ sự kiện", "error": type(exc).__name__}
 
     def postgres():
+        """Chạy SELECT 1 để biết kho PostgreSQL còn trả lời."""
         begin = time.monotonic()
         try:
             reporting.one("SELECT 1 AS ok")
@@ -246,6 +255,7 @@ def services() -> list[dict]:
             return {"name": "PostgreSQL", "ok": False, "note": "Kho dữ liệu và data mart", "error": type(exc).__name__}
 
     def worker():
+        """Đọc tệp trạng thái của pipeline-worker (nhịp tim) để biết worker còn chạy."""
         from portal.flow import worker_state
         state = worker_state()
         return {"name": "Pipeline worker", "ok": state["healthy"], "note": "ETL, xác nhận ngày, làm mới mart",

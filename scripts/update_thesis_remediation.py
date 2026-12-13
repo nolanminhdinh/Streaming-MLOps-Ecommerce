@@ -1,7 +1,7 @@
-"""Update the thesis content while preserving the existing Word template/images.
+"""Cập nhật nội dung báo cáo đồ án (bản cũ trước 21/11), giữ mẫu Word và hình ảnh hiện có.
 
-Run after evaluate_baseline_remediation.py. Historical evidence remains untouched.
-Creates a dated Word revision and updates the editable Markdown source.
+Chạy sau evaluate_baseline_remediation.py. Không đụng bằng chứng cũ. Tạo một bản Word mới có ghi ngày và
+cập nhật nguồn Markdown. Báo cáo hiện hành được sửa tay tại chỗ, không dùng script này.
 """
 from pathlib import Path
 from datetime import date
@@ -240,8 +240,7 @@ def add_blocks(doc, items, anchor=None):
         return p
     for kind, value in items:
         if kind in ["h2", "h3"]:
-            # Keep new headings in the TOC while cancelling inherited numbering
-            # because these additions carry an explicit section number.
+            # Giữ tiêu đề mới trong mục lục nhưng bỏ đánh số tự động kế thừa, vì tiêu đề đã ghi sẵn số mục.
             p = place(doc.add_paragraph(value, style="Heading 2" if kind == "h2" else "Heading 3"))
             num = OxmlElement("w:numPr"); num_id = OxmlElement("w:numId")
             num_id.set(qn("w:val"), "0"); num.append(num_id); p._p.get_or_add_pPr().append(num)
@@ -273,7 +272,7 @@ def main():
     if not backup.exists(): backup.write_text(original, encoding="utf-8")
     else: original = backup.read_text(encoding="utf-8")
     text = replace_text(original)
-    # Replace the AI table without asserting which unlogged tool wrote each line.
+    # Thay bảng khai báo AI, không khẳng định công cụ nào viết từng dòng khi không có nhật ký.
     pattern = r"\| Nội dung có dùng AI \|[^\n]*\n(?:\|[^\n]*\n)+"
     text, count = re.subn(pattern, table_md(ai_rows) + "\n", text)
     assert count == 1, "AI declaration table was not uniquely identified."
@@ -302,7 +301,7 @@ def main():
     old = original_tables[19]._tbl
     add_table(doc, ai_rows, old)
     old.getparent().remove(old)
-    # Correct the algorithm configuration table; historical numerical tables stay dated.
+    # Sửa bảng cấu hình thuật toán; các bảng số liệu cũ giữ nguyên kèm ngày.
     for row in original_tables[6].rows[1:]:
         name = row.cells[0].text
         if name == "Naive": row.cells[1].text = "Mới: y[t]; artifact cũ: ưu tiên lag_1"
@@ -314,7 +313,7 @@ def main():
     for ref in refs.strip().split("\n\n"):
         p = doc.add_paragraph(ref); english_refs._p.addprevious(p._p)
     add_blocks(doc, appendix_blocks)
-    # Update remaining source/AI statements whose paragraphs need current context.
+    # Cập nhật các câu còn lại về nguồn dữ liệu/AI cần bối cảnh hiện tại.
     for p in doc.paragraphs:
         if p.text.startswith("Hiện nhật ký chưa thống kê"):
             p.text = "Mức chỉnh sửa được mô tả định tính theo khai báo ngày 07/11; không tự ước lượng tỷ lệ phần trăm. Ảnh quá trình sử dụng AI và bản đối chiếu từng thay đổi vẫn cần bổ sung."

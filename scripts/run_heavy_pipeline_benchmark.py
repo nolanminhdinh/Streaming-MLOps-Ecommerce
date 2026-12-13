@@ -44,7 +44,7 @@ def get_process_memory_mb():
     current, peak = tracemalloc.get_traced_memory()
     return peak / (1024 * 1024)
 
-# Ensure UTF-8 output on Windows
+# In tiếng Việt ra console Windows bằng UTF-8
 if sys.platform == "win32":
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
     try:
@@ -52,7 +52,7 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-# Add project root to sys.path
+# Thêm thư mục gốc dự án vào đường dẫn import
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, BASE_DIR)
 
@@ -180,7 +180,7 @@ def run_large_scale_pipeline_benchmark(sample_size: int = 10000, dlq_injected_co
     # =========================================================================
     print(f"\n{BOLD}[Chặng 3/8] Nạp Dữ liệu vào Star Schema PostgreSQL (Warehouse Loading)...{RESET}")
     t3 = time.perf_counter()
-    # Add order_date if needed for Star Schema
+    # Thêm cột order_date nếu bảng chưa có (lược đồ hình sao cần)
     valid_df_clean = valid_df.copy()
     valid_df_clean["create_time"] = pd.to_datetime(valid_df_clean["create_time"], utc=True)
     valid_df_clean["order_date"] = valid_df_clean["create_time"].dt.date
@@ -269,7 +269,7 @@ def run_large_scale_pipeline_benchmark(sample_size: int = 10000, dlq_injected_co
         pred = model_mgr.predict_daily(sku, today)
         inference_latencies.append((time.perf_counter() - t_sub) * 1000)
 
-        # Measure dynamic inventory reorder point calculation
+        # Đo thời gian tính điểm đặt hàng tồn kho
         if i % 5 == 0:
             t_inv = time.perf_counter()
             _ = inv_svc.evaluate_sku(sku=sku, current_stock=50)
@@ -356,7 +356,7 @@ def run_large_scale_pipeline_benchmark(sample_size: int = 10000, dlq_injected_co
         "total_duration_sec": total_pipeline_time,
     }
 
-    # Save results to data/
+    # Lưu kết quả vào thư mục data/
     os.makedirs(os.path.join(BASE_DIR, "data"), exist_ok=True)
     out_file = os.path.join(BASE_DIR, "data", "benchmark_results_run1.json")
     with open(out_file, "w", encoding="utf-8") as f:

@@ -1,7 +1,8 @@
-"""Bounded daily replay of raw data, with dry-run default and independent audit.
+"""Chạy lại ETL cho dữ liệu thô của một khoảng ngày (backfill), mặc định chỉ diễn tập, có đối soát độc lập.
 
-Never deletes facts, raw objects or the worker checkpoint. Source-version guards
-remain active. A process-level PostgreSQL lock serializes this job with the worker.
+Không bao giờ xóa dữ liệu trong kho, tệp thô hay checkpoint của worker. Quy tắc "bản mới hơn mới được ghi đè"
+vẫn áp dụng. Khóa PostgreSQL dùng chung với worker bảo đảm hai bên không chạy ETL cùng lúc.
+Thêm --apply để ghi thật.
 """
 from datetime import date, timedelta, datetime, timezone
 import argparse

@@ -63,6 +63,8 @@ Chi tiết kiến trúc và luận giải thiết kế: xem [docs/00-architectur
 
 ## 3. Cấu trúc thư mục
 
+Cần tìm mã của một tính năng cụ thể (ví dụ: chỗ ghi vào kho, công thức đặt hàng, endpoint dự báo): xem [Bản đồ mã nguồn](docs/ban-do-ma-nguon.md).
+
 ```
 streaming-mlops-ecommerce/
 ├── PROJECT_CONTEXT.md      # Nguồn sự thật toàn diện cho các mô hình AI & kỹ sư
@@ -74,6 +76,8 @@ streaming-mlops-ecommerce/
 ├── ml/                     # Feature engineering, huấn luyện mô hình, MLflow
 ├── serving/                # FastAPI Model Serving
 ├── monitoring/             # Prometheus, Grafana, Evidently AI
+├── portal/                 # Cổng điều hành (http://localhost:8060): dữ liệu, giám sát, mô hình
+├── demo_web/               # Giao diện trang demo FlowLab (http://localhost:8050)
 ├── powerbi/                # File/báo cáo Power BI & Dữ liệu phẳng CSV
 ├── tests/                  # Unit tests & kịch bản kiểm thử tải đa luồng
 ├── scripts/                # Script tiện ích (khởi tạo DB, seed data...)

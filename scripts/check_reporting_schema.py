@@ -1,4 +1,4 @@
-"""Read-only validation of the deployed BI contract and bounded query plans."""
+"""Kiểm tra (chỉ đọc) các view bi đã cài có đúng tên/cột như hợp đồng, và kế hoạch truy vấn không quét quá lớn."""
 import json
 from pathlib import Path
 import sys

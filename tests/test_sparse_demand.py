@@ -1,3 +1,4 @@
+"""Kiểm tra các ứng viên dự báo nhu cầu thưa (serving/app/sparse_demand.py): không nhìn trộm tương lai, dự báo không âm."""
 from datetime import date,timedelta
 from unittest import mock
 import joblib

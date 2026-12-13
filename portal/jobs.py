@@ -27,6 +27,7 @@ JOB_ID = re.compile(r"(train|drift)-\d{14}")
 
 
 def make_workspace() -> Path:
+    """Chép mã cần thiết sang một thư mục tạm, để tác vụ ghi kết quả vào đó thay vì thư mục data/ thật."""
     workspace = Path(tempfile.mkdtemp(prefix="portal-job-"))
     for name in CODE:
         shutil.copytree(ROOT / name, workspace / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -35,6 +36,7 @@ def make_workspace() -> Path:
 
 
 def job_environment(workspace: Path) -> dict:
+    """Biến môi trường cho tác vụ: chạy mã trong thư mục tạm, không gửi thông báo webhook."""
     env = dict(os.environ)
     env.update(PYTHONPATH=str(workspace), PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8",
                TRAINING_STATUS_PATH=str(workspace / "data/training_status.json"))
@@ -43,6 +45,7 @@ def job_environment(workspace: Path) -> dict:
 
 
 def steps_for(kind: str, options: dict) -> list[list[str]]:
+    """Các lệnh sẽ chạy: drift = dựng feature store rồi kiểm tra drift; train = huấn luyện các thuật toán đã chọn."""
     features = ["ml/features/feature_pipeline.py", "--data-origin", "warehouse_live", "--output", "data/features_daily.parquet"]
     if kind == "drift":
         return [features, ["monitoring/evidently/drift_detector.py", "--features-path", "data/features_daily.parquet"]]
@@ -51,6 +54,7 @@ def steps_for(kind: str, options: dict) -> list[list[str]]:
 
 
 class Jobs:
+    """Quản lý tác vụ dài của cổng (huấn luyện thử, kiểm tra drift): mỗi lúc chỉ chạy một tác vụ, ghi trạng thái và nhật ký ra data/portal/jobs/."""
     def __init__(self):
         self.lock = threading.RLock()
         self.process: subprocess.Popen | None = None
@@ -62,6 +66,7 @@ class Jobs:
                 write_json(path, job)
 
     def start(self, kind: str, options: dict) -> dict:
+        """Bắt đầu một tác vụ mới chạy nền; báo lỗi nếu đang có tác vụ khác chạy hoặc tham số không hợp lệ."""
         if kind == "train":
             chosen = options.get("models") or list(ALGORITHMS)
             if not isinstance(chosen, list) or not chosen or set(chosen) - set(ALGORITHMS):
@@ -149,6 +154,7 @@ class Jobs:
             shutil.copy2(produced / "data_drift_report.html", REPORTS / "data_drift_report.html")
 
     def cancel(self) -> dict:
+        """Dừng tác vụ đang chạy."""
         with self.lock:
             if not self.current:
                 raise ValueError("Không có tác vụ nào đang chạy.")
@@ -159,12 +165,14 @@ class Jobs:
             return dict(job)
 
     def list(self, limit: int = 15) -> list[dict]:
+        """Các tác vụ gần nhất, mới nhất trước."""
         if not FOLDER.is_dir():
             return []
         found = [j for j in (read_json(p) for p in FOLDER.glob("*.json")) if j]
         return sorted(found, key=lambda j: j["started_at"], reverse=True)[:limit]
 
     def log(self, job_id: str, tail: int = 200) -> dict:
+        """Thông tin và `tail` dòng nhật ký cuối của một tác vụ."""
         if not JOB_ID.fullmatch(job_id):
             raise ValueError("Mã tác vụ không hợp lệ.")
         job = read_json(FOLDER / (job_id + ".json"))

@@ -3,14 +3,15 @@
 # (Khóa `version:` đã bị Docker Compose v2 loại bỏ nên không khai báo nữa.)
 #
 # Cách chạy (Docker Desktop - Windows/Mac):
-#   docker compose up -d
-#   docker compose ps                    # kiểm tra tất cả service ở trạng thái "healthy"
-#   docker compose logs -f kafka-init    # xem log tạo topic
+#   docker compose --profile demo up -d      # bật toàn bộ, kể cả cổng điều hành và demo-web (profile demo)
+#   docker compose --profile demo ps -a      # kiểm tra các service ở trạng thái "healthy"
+#   docker compose --profile demo stop       # tắt mà giữ dữ liệu; KHÔNG dùng "down -v" (xóa volume dữ liệu)
 #
-# Xem hướng dẫn chi tiết tại docs/how-to-run-week2.md
+# Hướng dẫn vận hành: docs/05-how-to-run/core-pipeline.md; bản đồ mã nguồn: docs/ban-do-ma-nguon.md
 
 services:
-  # --- Nhắn tin / Streaming ---
+  # --- Hàng đợi tin nhắn (Kafka) ---
+  # ZooKeeper: lưu cấu hình và điều phối cho Kafka.
   zookeeper:
     image: confluentinc/cp-zookeeper:7.6.0
     container_name: zookeeper
@@ -31,6 +32,7 @@ services:
     networks:
       - ecom-net
 
+  # Kafka: nhận sự kiện đơn hàng (topic ecom.orders.raw) và tồn kho (inventory.logs) từ producer.
   kafka:
     image: confluentinc/cp-kafka:7.6.0
     container_name: kafka
@@ -81,7 +83,7 @@ services:
     networks:
       - ecom-net
 
-  # --- Data Lake ---
+  # --- Data Lake (MinIO: kho tệp kiểu S3, lưu dữ liệu thô dạng Parquet và bản ghi bị cách ly) ---
   # Cố định đúng bản đang chạy (RELEASE.2026-09-22, trước đây gắn nhãn minio:latest trên máy) để dựng lại không tự đổi phiên bản.
   minio:
     image: cgr.dev/chainguard/minio@sha256:4692462f35d97d7e82c30371d82f057703c5d9489bcae726010594c812f2d285
@@ -121,7 +123,7 @@ services:
     networks:
       - ecom-net
 
-  # --- Data Warehouse ---
+  # --- Data Warehouse (PostgreSQL: kho dữ liệu public, view bi, data mart mart, và cơ sở dữ liệu của MLflow) ---
   postgres:
     image: postgres:16
     container_name: postgres
@@ -145,7 +147,7 @@ services:
     networks:
       - ecom-net
 
-  # --- MLOps (Kích hoạt Tuần 5: Experiment Tracking & Model Registry) ---
+  # --- MLflow: ghi lại các lượt huấn luyện (experiment tracking) và quản lý phiên bản mô hình (Model Registry) ---
   mlflow:
     build: ./ml/mlflow
     container_name: mlflow
@@ -175,7 +177,7 @@ services:
     networks:
       - ecom-net
 
-  # --- Model Serving (Kích hoạt Tuần 7: FastAPI Serving & Quản trị Tồn kho) ---
+  # --- Dịch vụ dự báo (FastAPI, cổng 8000): API dự báo nhu cầu và cảnh báo tồn kho; mã serving/ được đóng vào image ---
   fastapi:
     build: ./serving
     container_name: fastapi-serving
@@ -256,7 +258,8 @@ services:
     networks:
       - ecom-net
 
-  # --- Monitoring (Kích hoạt Tuần 8: Prometheus & Grafana) ---
+  # --- Pipeline worker: chạy hai consumer Kafka và ETL MinIO -> PostgreSQL mỗi 30 giây, rồi làm mới data mart ---
+  # (scripts/run_pipeline_worker.py; mã nguồn được mount, sửa xong cần restart service này)
   pipeline-worker:
     build: ./ingestion
     restart: unless-stopped
@@ -333,7 +336,7 @@ services:
     networks:
       - ecom-net
 
-  # Optional CSV snapshot. Failure never changes the main worker/checkpoint.
+  # Tùy chọn: xuất ảnh chụp dữ liệu Power BI ra CSV. Lỗi ở đây không ảnh hưởng worker hay checkpoint.
   # docker compose --profile backup run --rm csv-backup
   csv-backup:
     build: ./ingestion
@@ -408,7 +411,8 @@ services:
     networks:
       - ecom-net
 
-  # Local defense console. No Docker socket; bounded simulator writes via Kafka.
+  # demo-web (FlowLab, http://localhost:8050): trang trình diễn luồng dữ liệu khi bảo vệ.
+  # Không có quyền điều khiển Docker; chỉ phát dữ liệu mô phỏng có giới hạn vào Kafka.
   demo-web:
     build: ./ingestion
     profiles: ["demo"]
@@ -450,6 +454,7 @@ services:
     networks:
       - ecom-net
 
+  # --- Giám sát: Prometheus thu chỉ số, Alertmanager gửi cảnh báo, Grafana vẽ dashboard ---
   prometheus:
     image: prom/prometheus:v2.52.0
     container_name: prometheus
@@ -483,6 +488,7 @@ services:
     networks:
       - ecom-net
 
+  # Bộ nhận cảnh báo nội bộ (cổng 9094): ghi lại cảnh báo Alertmanager gửi tới, làm bằng chứng.
   alert-receiver:
     build: ./ingestion
     image: streaming-mlops-ecommerce-pipeline-worker:latest

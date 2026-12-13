@@ -1,4 +1,4 @@
-"""Real PostgreSQL acceptance in rollback-only schemas, with exported data."""
+"""Nghiệm thu trên PostgreSQL thật, trong schema tạm và luôn hoàn tác (rollback); cần RUN_PIPELINE_COMPLETION_PG=1."""
 from contextlib import contextmanager
 from datetime import date,datetime,timezone,timedelta
 import os

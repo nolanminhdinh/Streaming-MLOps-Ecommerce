@@ -1,4 +1,4 @@
-"""Regression tests for MinIO event-date partitions in Vietnam business time."""
+"""Kiểm tra consumer ghi tệp vào đúng thư mục ngày/giờ trong MinIO theo giờ Việt Nam."""
 
 import io
 from unittest import mock

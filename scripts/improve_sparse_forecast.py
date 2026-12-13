@@ -1,8 +1,7 @@
-"""Frozen-candidate nested rolling backtest and error analysis; no live deployment.
+"""Kiểm tra lùi (backtest) lồng nhau cho các mô hình nhu cầu thưa đã chốt, kèm phân tích sai số; không triển khai.
 
-The July 29-August 11 window has been inspected in previous work. Its scores
-are retrospective diagnostics, not a new untouched holdout. Nested selection
-still uses only target dates prior to each outer forecast origin.
+Cửa sổ 29/07-11/08 đã được xem ở lần làm trước, nên điểm số trên đó chỉ để chẩn đoán hồi cứu, không phải tập
+giữ lại mới. Bước chọn mô hình bên trong vẫn chỉ dùng các ngày trước mỗi mốc dự báo.
 """
 from __future__ import annotations
 from datetime import datetime, timezone
@@ -134,7 +133,7 @@ def main():
     pooled_outer={name:pooled([r['scores'][name] for r in outer]) for name in CANDIDATES}
     pooled_outer['nested_selected_daily']=pooled(chosen_daily)
     pooled_outer['nested_selected_inventory_mean']=pooled(chosen_inventory)
-    # Refit the fixed, development-selected learned daily candidate after evaluation.
+    # Sau khi đánh giá, học lại ứng viên đã chọn trên các fold phát triển (cấu hình giữ nguyên).
     last_origin=lookup['2026-07-29']-1
     inner=[last_origin-28,last_origin-14]
     learned=[n for n,c in CANDIDATES.items() if 'objective' in c]

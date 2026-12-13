@@ -1,13 +1,15 @@
 """
 schemas.py
 ----------
-Pydantic schemas cho API Model Serving & Quản trị tồn kho (Tuần 7):
-  - DemandPredictRequest / DemandPredictResponse
-  - ReorderAlertItem / ReorderAlertResponse
-  - ModelMetadataResponse / HealthResponse
+Khai báo hình dạng dữ liệu vào/ra của API dự báo và cảnh báo tồn kho (thư viện Pydantic).
+FastAPI dùng các lớp này để kiểm tra request và sinh tài liệu API tại /docs.
+  - DemandPredictRequest / DemandPredictResponse: dự báo nhu cầu một SKU
+  - BatchDemandPredictRequest / BatchDemandPredictResponse: dự báo nhiều SKU một lần
+  - ReorderAlertItem / ReorderAlertResponse: cảnh báo cần đặt hàng
+  - ModelMetadataResponse / HealthResponse: thông tin mô hình và tình trạng dịch vụ
 
-Tương thích cả trong môi trường production (FastAPI/Pydantic v2)
-lẫn môi trường thử nghiệm độc lập.
+Nếu máy không cài Pydantic (một số môi trường kiểm thử), dùng lớp BaseModel tối giản
+bên dưới để mã vẫn import được.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ try:
 except ImportError:
     HAS_PYDANTIC = False
 
+    # Bản thay thế tối giản: chỉ gán thuộc tính và xuất ra dict, không kiểm tra kiểu.
     class BaseModel:  # type: ignore
         def __init__(self, **kwargs: Any):
             for k, v in kwargs.items():

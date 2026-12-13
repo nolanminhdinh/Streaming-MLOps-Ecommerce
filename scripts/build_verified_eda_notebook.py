@@ -1,7 +1,7 @@
-"""Execute and record a small read-only EDA notebook in-process.
+"""Chạy và lưu một notebook khám phá dữ liệu (EDA) nhỏ, chỉ đọc, ngay trong tiến trình Python này.
 
-This avoids requiring a Jupyter kernel/socket. Every saved output comes from
-executed code; metadata states the execution method. No source data is written.
+Không cần Jupyter kernel. Mọi kết quả lưu trong notebook đều do mã thật chạy ra; phần metadata ghi rõ cách chạy.
+Không ghi gì vào dữ liệu nguồn.
 """
 from pathlib import Path
 import base64
@@ -87,7 +87,7 @@ for i, cell in enumerate(cells): cell["id"] = f"verified-{i}"
 path = ROOT / "notebooks/historical_eda_verified.ipynb"
 path.write_text(json.dumps(notebook, ensure_ascii=False, indent=1), encoding="utf-8")
 
-# Keep the old simulator notebooks as templates, but remove unsupported findings.
+# Giữ các notebook cũ của bộ mô phỏng làm mẫu, nhưng bỏ những nhận định không có số liệu chứng minh.
 for filename in ["eda.ipynb", "abc_xyz_classification.ipynb"]:
     path = ROOT / "notebooks" / filename
     nb = json.loads(path.read_text(encoding="utf-8"))

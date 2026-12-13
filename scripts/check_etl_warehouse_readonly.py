@@ -1,7 +1,8 @@
-"""Audit ETL without loading facts, changing coverage, or writing to MinIO.
+"""Đối soát kho thô với kho dữ liệu: chạy lại các bước ETL trong bộ nhớ rồi so với dữ liệu đã nạp.
 
-Writes aggregate evidence locally. Runtime mode uses a read-only DB transaction.
-Example: --audit-date 2026-10-19 --source-date 2026-10-14 --runtime
+Không ghi vào kho, không đổi xác nhận ngày, không ghi vào MinIO; chỉ ghi tệp bằng chứng tổng hợp trên máy.
+Chế độ --runtime đọc kho trong một giao dịch chỉ đọc.
+Ví dụ: --audit-date 2026-10-19 --source-date 2026-10-14 --runtime
 """
 import argparse
 from datetime import date, datetime

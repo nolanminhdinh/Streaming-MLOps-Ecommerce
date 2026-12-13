@@ -1,12 +1,10 @@
-"""
-extract.py
-----------
-Đọc file Parquet từ MinIO Data Lake theo partition ngày.
+"""Bước 1 của ETL (Extract): đọc các tệp Parquet đơn hàng thô từ MinIO.
 
-Input:  MinIO bucket `ecom-raw-lake` → `raw/orders/platform=*/year=*/month=*/day=*/*.parquet`
-Output: pandas DataFrame chứa dữ liệu thô đã merge từ tất cả partitions.
-
-Tuần 3: Tầng Extract của pipeline ETL.
+Đầu vào: bucket `ecom-raw-lake` trên MinIO, thư mục
+         raw/orders/platform=<sàn>/year=<năm>/month=<tháng>/day=<ngày>/*.parquet
+         (do ingestion/consumer_to_minio.py ghi).
+Đầu ra:  một bảng pandas gộp các dòng của mọi tệp được đọc, mỗi dòng có thêm
+         _source_object (tệp gốc) và _source_row (số thứ tự dòng trong tệp) để truy vết.
 """
 
 import io
@@ -35,6 +33,7 @@ logger = logging.getLogger("etl.extract")
 
 
 def build_minio_client() -> Minio:
+    """Tạo kết nối tới MinIO theo cấu hình trong biến môi trường."""
     return Minio(
         MINIO_ENDPOINT,
         access_key=MINIO_ACCESS_KEY,
@@ -50,12 +49,14 @@ def list_parquet_files(
     target_date: Optional[datetime] = None,
     metadata: Optional[dict] = None,
 ) -> list[str]:
-    """
-    Liệt kê tất cả file Parquet trong MinIO theo prefix.
+    """Liệt kê tên các tệp .parquet trong MinIO dưới thư mục prefix.
 
-    Nếu target_date được chỉ định, chỉ lấy partition ngày đó.
+    target_date: nếu có thì chỉ lấy thư mục của ngày đó (ở cả ba nhóm sàn shopee, tiktok, unknown).
+    metadata: nếu truyền một dict vào, hàm ghi thêm thời điểm sửa đổi và kích thước của từng tệp
+              (worker dùng để tính tệp chờ lâu nhất).
     """
     def collect(objects):
+        """Lọc lấy tệp .parquet và ghi lại thông tin phụ nếu được yêu cầu."""
         names = []
         for obj in objects:
             if not obj.object_name.endswith(".parquet"):
@@ -67,7 +68,7 @@ def list_parquet_files(
                                              "size": getattr(obj, "size", None)}
         return names
     if target_date:
-        # Duyệt cả 2 platform
+        # Duyệt thư mục ngày đó của cả ba nhóm sàn.
         all_files = []
         for platform in ["shopee", "tiktok", "unknown"]:
             day_prefix = (
@@ -85,7 +86,12 @@ def list_parquet_files(
 
 
 def read_parquet_from_minio(client: Minio, bucket: str, object_name: str) -> pd.DataFrame:
-    """Đọc 1 file Parquet từ MinIO, trả về DataFrame."""
+    """Đọc một tệp Parquet từ MinIO thành bảng pandas.
+
+    Nếu tệp là dạng dự phòng (mỗi dòng là một chuỗi JSON trong cột _raw_payload_json, do consumer ghi
+    khi dữ liệu có kiểu lẫn lộn) thì giải chuỗi JSON thành từng cột. Gắn thêm tên tệp nguồn, số thứ tự
+    dòng, và tên sàn lấy từ đường dẫn tệp.
+    """
     try:
         response = client.get_object(bucket, object_name)
         try:
@@ -102,7 +108,7 @@ def read_parquet_from_minio(client: Minio, bucket: str, object_name: str) -> pd.
         df["_source_object"] = object_name
         df["_source_row"] = range(len(df))
 
-        # Trích xuất platform từ object path
+        # Lấy tên sàn từ đường dẫn, ví dụ ".../platform=shopee/..." -> "shopee".
         if "platform=" in object_name:
             platform = object_name.split("platform=")[1].split("/")[0]
             df["_platform"] = platform
@@ -124,16 +130,14 @@ def extract(
     client: Optional[Minio] = None,
     object_names: Optional[list[str]] = None,
 ) -> pd.DataFrame:
-    """
-    Hàm extract chính: đọc song song tất cả Parquet files từ MinIO và merge.
+    """Đọc nhiều tệp Parquet cùng lúc từ MinIO rồi gộp thành một bảng.
 
-    Args:
-        target_date: Ngày cần extract (None = tất cả dữ liệu).
-        bucket: Tên MinIO bucket.
-        client: Minio client tái sử dụng nếu có.
-
-    Returns:
-        DataFrame chứa dữ liệu thô merge từ tất cả files.
+    Tham số:
+        target_date: chỉ đọc các tệp của ngày này (None = mọi tệp).
+        bucket: tên bucket trên MinIO.
+        client: kết nối MinIO dùng lại nếu đã có.
+        object_names: danh sách tệp cụ thể cần đọc (worker truyền các tệp mới); nếu có thì bỏ qua target_date.
+    Trả về bảng rỗng nếu không có tệp nào.
     """
     client = client or build_minio_client()
 
@@ -145,7 +149,7 @@ def extract(
     logger.info("Tìm thấy %d file Parquet để extract", len(files))
 
     dfs = []
-    # Đọc song song qua ThreadPoolExecutor để tối ưu I/O mạng
+    # Đọc song song nhiều tệp (tối đa 16 luồng) vì phần lớn thời gian là chờ mạng.
     max_workers = min(16, max(2, len(files)))
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         futures = [executor.submit(read_parquet_from_minio, client, bucket, f) for f in files]
@@ -172,15 +176,13 @@ def extract_orders(
     bucket: str = MINIO_BUCKET,
     object_names: Optional[list[str]] = None,
 ) -> pd.DataFrame:
-    """
-    Hàm trích xuất đơn hàng (alias tương thích cho pipeline và các caller khác).
-    """
+    """Tên gọi khác của extract(), giữ lại để các nơi gọi cũ vẫn chạy."""
     return extract(client=client, target_date=target_date, bucket=bucket, object_names=object_names)
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    # Extract dữ liệu hôm nay
+    # Chạy thử: đọc các tệp của ngày hôm nay (ngày theo UTC) và in vài dòng đầu.
     today = datetime.now(timezone.utc)
     df = extract(target_date=today)
     print(f"Extracted {len(df)} rows")

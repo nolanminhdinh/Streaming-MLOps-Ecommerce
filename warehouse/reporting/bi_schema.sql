@@ -1,5 +1,7 @@
--- Stable BI contract. All views are schema-qualified and remain driven by live ETL facts.
--- Historical external catalogs are deliberately separated from the live merchant catalog.
+-- bi_schema.sql - Tạo schema bi: các view (bảng ảo, tính khi đọc) mà data mart và báo cáo dựa vào.
+-- Tên view và cột ở đây là "hợp đồng" ổn định với bên đọc; mọi view đọc từ dữ liệu thật do ETL ghi.
+-- Danh mục sản phẩm của bộ dữ liệu lịch sử bên ngoài được để riêng, không trộn với danh mục cửa hàng đang bán.
+-- Cài bằng warehouse/reporting/install.py (pipeline-worker tự chạy khi khởi động).
 CREATE SCHEMA IF NOT EXISTS bi;
 
 CREATE OR REPLACE VIEW bi.dim_date AS
@@ -68,7 +70,7 @@ SELECT inventory_fact_id AS inventory_snapshot_key, product_key, date_key,
        loaded_at, 'central'::TEXT AS stock_scope
 FROM public.Fact_Inventory_Daily;
 
--- One newest available business-date snapshot per product, not sum of daily stocks.
+-- Tồn kho hiện tại: mỗi sản phẩm lấy ảnh chụp của ngày gần nhất (không cộng tồn của nhiều ngày).
 CREATE OR REPLACE VIEW bi.inventory_latest AS
 SELECT inventory_snapshot_key, product_key, date_key, current_stock, snapshot_at,
        snapshot_time_known, loaded_at, stock_scope
@@ -90,14 +92,14 @@ JOIN public.Dim_Products p USING(product_key)
 JOIN public.Dim_Dates d USING(date_key)
 LEFT JOIN public.vw_powerbi_inventory_health h USING(product_key);
 
--- Every saved issue, including legacy/unevaluated forecasts, remains inspectable.
+-- Mọi dự báo đã lưu, kể cả dự báo cũ chưa chấm được, đều xem được qua view này.
 CREATE OR REPLACE VIEW bi.fact_forecast_issue AS
 SELECT forecast_id AS forecast_issue_key, product_key, target_date,
        predicted_quantity, model_name, model_version, model_source,
        history_source, history_end_date, forecast_generated_at, data_origin, source_datasets
 FROM public.Fact_Forecast_Predictions;
 
--- Evaluated rows retain all provenance fields. Do not sum across overlapping sources.
+-- Dự báo đã có số thực tế để so sánh, giữ đủ cột nguồn gốc. Không cộng gộp giữa các nguồn chồng lấn nhau.
 CREATE OR REPLACE VIEW bi.forecast_evaluation AS
 SELECT date_key, product_key, date AS target_date, actual_demand, forecast_demand,
        absolute_error, squared_error, actual_complete,
@@ -121,7 +123,7 @@ FROM public.Fact_Historical_Order_Lines;
 
 -- ═══════════ Lớp quyết định cho báo cáo quản lý (16/11/2026) ═══════════
 
--- Dự báo mới nhất cho mỗi SKU × ngày mục tiêu từ model đang phục vụ trên kho streaming.
+-- Dự báo mới nhất cho mỗi SKU x ngày mục tiêu, của mô hình đang phục vụ, trên dữ liệu đi qua pipeline.
 CREATE OR REPLACE VIEW bi.forecast_daily AS
 SELECT f.forecast_id AS forecast_key, f.product_key, d.date_key, f.target_date,
        f.predicted_quantity, f.lower_bound, f.upper_bound,
@@ -147,7 +149,7 @@ CREATE OR REPLACE VIEW bi.model_status AS
 SELECT * FROM bi.model_serving_history ORDER BY snapshot_id DESC LIMIT 1;
 
 -- Đơn hàng bán: một dòng mỗi (sàn, mã đơn). Đơn bị hủy toàn bộ khi mọi dòng hủy.
--- Thuộc tính header lấy theo dòng đầu tiên; đơn có xung đột header được đánh dấu.
+-- Thông tin chung của đơn (ngày, cửa hàng, địa chỉ...) lấy theo dòng đầu tiên; đơn mà các dòng lệch nhau được đánh dấu.
 CREATE OR REPLACE VIEW bi.fact_sales_order AS
 SELECT jsonb_build_array(f.platform, f.order_id)::TEXT AS order_business_key,
        f.platform, f.order_id,
@@ -181,7 +183,8 @@ GROUP BY f.platform, f.order_id;
 -- chưa đưa vào công thức theo quyết định của sinh viên 16/11/2026 — là hướng mở rộng.
 -- Nhu cầu trong lead time lấy từ dự báo AI khi đủ ngày,
 -- nếu không dùng trung bình lịch sử. Mức phục vụ theo nhóm ABC: A 98 phần trăm (z=2,054), B 95 (z=1,645),
--- C 90 (z=1,282); chưa phân nhóm dùng 95. SS = z·σ·√L; ROP = nhu cầu lead time + SS;
+-- C 90 (z=1,282); chưa phân nhóm dùng 95. Tồn an toàn SS = z·σ·√L (σ: độ lệch chuẩn nhu cầu ngày, L: số ngày chờ hàng);
+-- điểm đặt hàng ROP = nhu cầu trong thời gian chờ hàng + SS;
 -- (không dùng ký tự phần trăm trong tệp này: psycopg2 coi nó là tham số khi chạy qua exec_driver_sql)
 -- mức đặt tới = ROP + 7 ngày nhu cầu; đề xuất khi vị thế tồn ≤ ROP.
 -- DROP vì danh sách cột đã đổi (bỏ cột hàng đang về); CASCADE gỡ bi.data_freshness, được tạo lại ngay bên dưới.

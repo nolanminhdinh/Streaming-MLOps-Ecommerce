@@ -1,4 +1,4 @@
-"""Read-only repository documentation inventory; writes a separate audit summary."""
+"""Liệt kê (chỉ đọc) tài liệu trong repo và ghi một bản tóm tắt kiểm kê riêng (lượt rà soát tài liệu 26/10)."""
 
 from __future__ import annotations
 

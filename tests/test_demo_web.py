@@ -1,7 +1,7 @@
-"""Defense-console contracts; no running Kafka, MinIO, or PostgreSQL required.
+"""Kiểm tra máy chủ trang demo FlowLab; không cần Kafka, MinIO hay PostgreSQL đang chạy.
 
-Run independently: python -m unittest tests.test_demo_web -v
-These tests do not replace the live acceptance steps in demo-web.md.
+Chạy riêng: python -m unittest tests.test_demo_web -v
+Các test này không thay cho bước nghiệm thu thật trong docs/05-how-to-run/demo-web.md.
 """
 import json
 from pathlib import Path

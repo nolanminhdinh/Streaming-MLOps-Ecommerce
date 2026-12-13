@@ -1,16 +1,17 @@
 """
 model_loader.py
 ---------------
-Quản lý vòng đời nạp mô hình (Model Lifecycle & Inference Manager):
-  - Tải Champion Model: MLflow Model Registry → artifact joblib cục bộ → (không có) heuristic.
+Nạp mô hình dự báo và chạy dự báo cho dịch vụ serving:
+  - Tải mô hình đang được chọn phục vụ, theo thứ tự ưu tiên: MLflow Model Registry (kho lưu các
+    phiên bản mô hình) -> tệp joblib cục bộ -> không có mô hình thì dùng công thức kinh nghiệm (heuristic).
   - Nạp hợp đồng đặc trưng `feature_spec.json` (thứ tự cột, mã hóa, hồ sơ SKU) sinh ra lúc huấn luyện.
   - Dựng đặc trưng từ LỊCH SỬ NHU CẦU THẬT trong Data Warehouse (serving/app/features.py)
     và dự báo đệ quy nhiều ngày (ngày dự báo trước làm lag cho ngày sau).
   - Ràng buộc dự báo không âm (Demand >= 0).
   - Mọi kết quả đều ghi rõ nguồn: `model_source` (mô hình / heuristic) và `history_source`.
 
-Trước bản sửa này, serving dùng bảng 20 SKU hardcode, lag/rolling là hằng số và lỗi suy luận
-bị nuốt ở mức DEBUG → API trả kết quả heuristic nhưng vẫn báo "healthy".
+Phiên bản cũ của tệp này dùng bảng 20 SKU viết cứng, đặc trưng là hằng số và lỗi dự báo bị bỏ qua
+âm thầm, nên API trả kết quả heuristic mà vẫn báo "healthy"; bản hiện tại đã bỏ các điểm đó.
 """
 
 from __future__ import annotations
@@ -106,7 +107,7 @@ def _mean_std(values: List[float]) -> Tuple[float, float]:
 
 
 class ModelManager:
-    """Singleton quản lý mô hình Machine Learning phục vụ dự báo nhu cầu."""
+    """Đối tượng duy nhất (singleton) trong tiến trình, giữ mô hình đang phục vụ và chạy dự báo."""
 
     _instance: Optional["ModelManager"] = None
 
@@ -169,7 +170,8 @@ class ModelManager:
             )
             return False
 
-        # Keep synchronization/backoff on this manager when publishing a candidate.
+        # Chép trạng thái của bản nạp mới sang đối tượng đang dùng, nhưng giữ nguyên khóa và lịch thử lại
+        # của đối tượng này (không lấy từ bản tạm).
         controls = {"_load_lock", "_retry_initial", "_retry_max", "_retry_delay", "_next_retry_at"}
         state = {key: value for key, value in candidate.__dict__.items() if key not in controls}
         self.__dict__ = {**self.__dict__, **state}
@@ -186,17 +188,18 @@ class ModelManager:
         self._retry_delay = min(self._retry_max, self._retry_delay * 2)
 
     def retry_if_due(self) -> None:
-        """Retry missing Registry models in the background, with one attempt at a time.
+        """Khi chưa nạp được mô hình từ Registry, thử nạp lại ở luồng nền, mỗi lúc chỉ một lần thử.
 
-        Readiness probes keep returning promptly while Registry/artifacts are slow.
-        A healthy pinned model is never automatically replaced by this recovery path.
+        Nhờ chạy nền, /ready vẫn trả lời ngay cả khi Registry hoặc tệp mô hình đang chậm.
+        Đường thử lại này không bao giờ thay một mô hình đang phục vụ bình thường.
+        Khoảng chờ giữa các lần thử tăng gấp đôi sau mỗi lần thất bại (có giới hạn trên).
         """
         if self.has_model or not os.getenv("MLFLOW_TRACKING_URI"):
             return
         if time.monotonic() < self._next_retry_at or not self._load_lock.acquire(blocking=False):
             return
         try:
-            # Recheck after acquiring: a manual reload may just have completed.
+            # Kiểm tra lại sau khi giữ khóa: có thể một lệnh nạp lại thủ công vừa xong.
             if self.has_model or time.monotonic() < self._next_retry_at:
                 self._load_lock.release()
                 return
@@ -514,8 +517,8 @@ class ModelManager:
         sigma = hist_std if history else self.get_product_info(sku)["sigma"]
         items = []
         for d in sorted(preds):
-            # Sparse conditional means may be well below 0.1 units/day.
-            # Keep precision rather than rounding their entire rate to zero.
+            # Mô hình cho SKU bán thưa có thể dự báo dưới 0,1 sản phẩm/ngày; giữ 4 chữ số lẻ
+            # để không làm tròn cả chuỗi về 0.
             qty = round(preds[d], 4 if direct_used else 1)
             item: Dict[str, Any] = {"date": d.strftime("%Y-%m-%d"), "predicted_quantity": qty}
             if confidence_interval:

@@ -52,6 +52,7 @@ def fetch(config: dict) -> list[dict]:
 
 
 def validate(body: dict) -> dict:
+    """Kiểm tra cấu hình kết nối người dùng nhập (URL http/https, không chứa mật khẩu trong URL, chu kỳ hợp lệ...)."""
     url = str(body.get("url") or "").strip()
     parts = urlsplit(url)
     if parts.scheme not in {"http", "https"} or not parts.hostname:
@@ -92,15 +93,18 @@ class Connectors:
 
     @staticmethod
     def public(item: dict) -> dict:
+        """Cấu hình kết nối để hiện trên trang: ẩn giá trị xác thực, chỉ báo có hay không."""
         shown = {k: v for k, v in item.items() if k not in {"auth_value", "seen"}}
         shown["has_auth"] = bool(item.get("auth_value"))
         return shown
 
     def list(self) -> list[dict]:
+        """Danh sách kết nối kéo đã tạo."""
         with self.lock:
             return [self.public(i) for i in self.items.values()]
 
     def test(self, body: dict) -> dict:
+        """Gọi thử API một lần, trả số bản ghi, tên cột và gợi ý ghép cột; chưa gửi gì vào Kafka."""
         config = validate(body)
         records = fetch(config)
         if not records:
@@ -115,6 +119,7 @@ class Connectors:
                 "check": None if missing else ingest.dry_run(config["kind"], events)}
 
     def create(self, body: dict) -> dict:
+        """Tạo kết nối mới (tối đa 20), ở trạng thái tạm dừng."""
         config = validate(body)
         with self.lock:
             if len(self.items) >= 20:
@@ -131,6 +136,7 @@ class Connectors:
         return self.items[connector_id]
 
     def set_enabled(self, connector_id: str, enabled: bool) -> dict:
+        """Bật (chạy luồng kéo định kỳ) hoặc tạm dừng một kết nối."""
         with self.lock:
             item = self._get(connector_id)
             if connector_id in self.threads:
@@ -143,6 +149,7 @@ class Connectors:
             return self.public(item)
 
     def delete(self, connector_id: str):
+        """Dừng và xóa một kết nối."""
         with self.lock:
             self.set_enabled(connector_id, False)
             self.items.pop(connector_id)
@@ -189,6 +196,7 @@ class Connectors:
 
 
 def api_key(rotate: bool = False) -> str:
+    """Khóa API cho hệ thống ngoài đẩy dữ liệu; tạo mới khi chưa có hoặc khi người vận hành yêu cầu đổi khóa."""
     stored = read_json(KEY_FILE, {}) or {}
     if rotate or not stored.get("key"):
         stored = {"key": "smp_" + secrets.token_urlsafe(24), "created_at": time.time()}
@@ -208,10 +216,12 @@ class Simulator:
         self.state = {"running": False, "sent": 0}
 
     def view(self) -> dict:
+        """Trạng thái bộ phát mô phỏng: đang chạy không, đã gửi bao nhiêu đơn."""
         with self.lock:
             return dict(self.state)
 
     def start(self, body: dict) -> dict:
+        """Bắt đầu phát đơn mô phỏng: tốc độ 0,5-12 đơn/giây, 1-60 phút, có thể kèm đơn lỗi cố ý để thử cách ly."""
         rate, minutes, faults = body.get("rate", 3), body.get("minutes", 5), body.get("faults", False)
         if type(rate) not in (int, float) or not 0.5 <= rate <= 12:
             raise ValueError("Tốc độ từ 0,5 đến 12 đơn mỗi giây.")
@@ -232,6 +242,7 @@ class Simulator:
             return dict(self.state)
 
     def stop(self) -> dict:
+        """Dừng bộ phát mô phỏng."""
         self.stop_event.set()
         return self.view()
 

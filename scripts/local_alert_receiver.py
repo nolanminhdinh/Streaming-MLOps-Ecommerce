@@ -1,4 +1,7 @@
-"""Local-only alert delivery journal; no messages are sent to other people."""
+"""Bộ nhận cảnh báo nội bộ (service alert-receiver, cổng 9094): ghi mỗi cảnh báo Alertmanager gửi tới vào tệp nhật ký.
+
+Chỉ lưu trên máy, không gửi tin cho ai; nhật ký dùng làm bằng chứng cảnh báo đã bắn và đã hết.
+"""
 from datetime import datetime,timezone
 from http.server import BaseHTTPRequestHandler,ThreadingHTTPServer
 import json

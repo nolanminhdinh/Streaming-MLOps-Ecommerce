@@ -1,15 +1,21 @@
--- Additive migration for existing installations. No facts are rewritten.
+-- 03_event_versions.sql: bổ sung cột/bảng cho kho đã cài từ trước (chỉ THÊM, không sửa hay xóa dữ liệu cũ).
+-- Chạy lại nhiều lần vẫn an toàn nhờ IF NOT EXISTS. Được scripts/apply_event_version_migration.py áp dụng
+-- mỗi khi pipeline-worker khởi động.
+-- source_updated_at: lúc đơn được cập nhật ở nguồn, dùng để bản tin mới hơn thắng bản tin cũ.
+-- snapshot_at: lúc chụp tồn kho ở nguồn, dùng để ảnh chụp cũ đến muộn không ghi đè ảnh mới.
 ALTER TABLE Fact_Orders ADD COLUMN IF NOT EXISTS source_updated_at TIMESTAMP;
 ALTER TABLE Fact_Inventory_Daily ADD COLUMN IF NOT EXISTS snapshot_at TIMESTAMPTZ;
--- Đầu vào nghiệp vụ đặt hàng (16/11/2026): bản tin tồn kho đã có, trước đây bị bỏ qua.
--- NULL ở snapshot cũ nghĩa là chưa biết; không suy ra 0.
+-- Thông tin cho đề xuất đặt hàng (thêm 16/11/2026): số ngày chờ hàng, hàng đang về và ngày dự kiến về.
+-- Bản tin tồn kho vốn đã có các trường này nhưng trước đây bị bỏ qua.
+-- Ảnh chụp cũ mang giá trị NULL nghĩa là chưa biết, không được hiểu là 0.
 ALTER TABLE Fact_Inventory_Daily ADD COLUMN IF NOT EXISTS lead_time_days INTEGER;
 ALTER TABLE Fact_Inventory_Daily ADD COLUMN IF NOT EXISTS incoming_stock INTEGER;
 ALTER TABLE Fact_Inventory_Daily ADD COLUMN IF NOT EXISTS restock_eta TIMESTAMPTZ;
--- Khoảng tin cậy của dự báo đã phát (±1.96σ do serving tính); NULL ở dự báo cũ.
+-- Cận dưới / cận trên của dự báo (dự báo ± 1,96 lần độ lệch chuẩn, do serving tính); dự báo cũ để NULL.
 ALTER TABLE Fact_Forecast_Predictions ADD COLUMN IF NOT EXISTS lower_bound NUMERIC(14, 3);
 ALTER TABLE Fact_Forecast_Predictions ADD COLUMN IF NOT EXISTS upper_bound NUMERIC(14, 3);
--- Một dòng mỗi lượt dự báo theo lô: model đang phục vụ, độ chính xác backtest (MLflow) và độ phủ SKU.
+-- Mỗi lượt dự báo theo lô ghi một dòng: mô hình đang phục vụ (tên, phiên bản, thuật toán), độ chính xác khi
+-- kiểm tra lại trên quá khứ (WAPE, bias, MAE, RMSE lấy từ MLflow) và số SKU dự báo được bằng mô hình / bằng quy tắc / lỗi.
 CREATE TABLE IF NOT EXISTS Model_Serving_Snapshot (
     snapshot_id          BIGSERIAL PRIMARY KEY,
     snapshot_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),

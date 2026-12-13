@@ -11,8 +11,8 @@ RUN pip install --no-cache-dir \
     psycopg2-binary==2.9.9 \
     boto3==1.34.131
 
-# MLflow 2.14 imports pkg_resources; setuptools 81 removed that module.
-# It is also incompatible with SQLAlchemy 2.1, so keep the tested 2.0.31 version.
+# MLflow 2.14 cần module pkg_resources, mà setuptools từ bản 81 đã bỏ, nên ghim setuptools bản cũ.
+# MLflow 2.14 cũng không chạy với SQLAlchemy 2.1, nên giữ bản 2.0.31 đã kiểm thử.
 RUN pip install --no-cache-dir "setuptools<81" "SQLAlchemy==2.0.31"
 
 EXPOSE 5000

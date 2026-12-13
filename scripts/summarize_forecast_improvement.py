@@ -1,4 +1,4 @@
-"""Summarize saved experiments without refitting or changing evaluation labels."""
+"""Tổng hợp các thí nghiệm dự báo đã lưu, không học lại và không đổi nhãn đánh giá."""
 from pathlib import Path
 import hashlib
 import json
@@ -82,7 +82,7 @@ def main():
         "registry_updated": False, "serving_reloaded": False,
         "runtime_compatibility": card["runtime_compatibility"]}, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # Standalone scientific figures; English labels avoid font substitution in SVG converters.
+    # Hình độc lập; nhãn tiếng Anh để công cụ đổi SVG không phải thay phông chữ.
     svg = ['<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="590" viewBox="0 0 1100 590">',
            '<rect width="1100" height="590" fill="white"/>',
            '<g font-family="Arial" fill="#172b4d">',

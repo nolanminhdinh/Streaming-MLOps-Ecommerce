@@ -1,7 +1,8 @@
-"""Publish labelled fixtures; verify the running worker without invoking ETL/export.
+"""Kiểm tra pipeline đang chạy từ đầu đến cuối: gửi một bộ dữ liệu thử có nhãn vào Kafka rồi chờ worker xử lý.
 
-Includes stale versions, invalid JSON, mixed numeric types, unknown platform and
-invalid stock. Test facts are retained. No training or source-coverage changes.
+Bộ thử gồm cả bản tin cũ hơn bản đã có, JSON hỏng, số lẫn kiểu, sàn lạ, tồn kho sai; script kiểm tra từng loại
+có đi đúng đường (vào kho hay bị cách ly). Script không tự chạy ETL; dữ liệu thử được giữ lại trong kho.
+Không huấn luyện mô hình, không đổi xác nhận ngày.
 """
 from datetime import datetime, timedelta, timezone
 import json
@@ -54,8 +55,8 @@ def main():
             with engine.connect() as conn:
                 facts = [dict(row) for row in conn.execute(text("SELECT order_id,order_status,quantity FROM Fact_Orders WHERE order_id LIKE :prefix ORDER BY order_id"), {"prefix": run_id + "%"}).mappings()]
                 stock = conn.execute(text("SELECT stock_on_hand FROM Fact_Inventory_Daily i JOIN Dim_Products p USING(product_key) WHERE p.sku=:sku ORDER BY snapshot_at DESC LIMIT 1"), {"sku": sku}).scalar()
-                # Reconcile the Import summary view against persisted fact totals;
-                # CSV backup existence/freshness is deliberately irrelevant.
+                # Đối chiếu view tổng hợp cho Power BI với tổng trong bảng sự kiện;
+                # cố ý không xét bản sao lưu CSV có hay mới hay không.
                 summary = conn.execute(text("""SELECT SUM(v.total_orders) AS orders,
                     SUM(v.total_units_sold) AS units, SUM(v.total_revenue) AS revenue
                     FROM vw_powerbi_executive_summary v JOIN Dim_Dates d ON d.full_date=v.order_date
@@ -76,7 +77,7 @@ def main():
             time.sleep(2)
         client = build_minio_client()
         quarantined = {"orders": 0, "inventory": 0}
-        # Only inspect new small quarantine files, by object modification time.
+        # Chỉ đọc các tệp cách ly mới (theo thời điểm ghi) để không tải toàn bộ vùng cách ly.
         for stream in quarantined:
             for obj in client.list_objects(MINIO_BUCKET, prefix=f"quarantine/{stream}/", recursive=True):
                 if obj.last_modified < now - timedelta(seconds=5):

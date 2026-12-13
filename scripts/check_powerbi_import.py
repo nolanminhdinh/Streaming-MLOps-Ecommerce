@@ -1,4 +1,4 @@
-"""Validate all Import SELECTs in one read-only PostgreSQL snapshot; no PBIX refresh."""
+"""Chạy thử mọi câu SELECT mà Power BI nạp, trong một giao dịch chỉ đọc; không làm mới tệp Power BI."""
 import json
 from datetime import datetime
 from pathlib import Path

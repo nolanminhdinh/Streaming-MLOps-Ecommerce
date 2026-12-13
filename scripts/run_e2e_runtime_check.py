@@ -1,8 +1,7 @@
-"""Bounded real Kafka/MinIO/PostgreSQL check using the production consumer loops.
+"""Kiểm tra có giới hạn trên Kafka/MinIO/PostgreSQL thật, dùng đúng vòng lặp consumer của hệ thống.
 
-Publishes uniquely labelled simulator orders twice to verify warehouse dedupe.
-Uses independent consumer groups and separate test SKUs. Test facts remain in
-the warehouse for inspection; this script does not train or deploy models.
+Gửi cùng một bộ đơn mô phỏng có nhãn hai lần để kiểm tra kho không bị trùng. Dùng consumer group và SKU thử riêng.
+Dữ liệu thử được giữ trong kho để xem; script không huấn luyện hay triển khai mô hình.
 """
 import io
 import json
@@ -66,8 +65,8 @@ def main(publish_interval=0.0):
             ready[index].set()
             return consumer
         module.KafkaConsumer = factory
-        # Assign partitions sequentially before transferring each consumer to its
-        # worker; avoid simultaneous Kafka selector startup on Windows.
+        # Gán partition lần lượt cho từng consumer trước khi giao cho luồng xử lý; tránh khởi động đồng thời
+        # bộ chọn kết nối Kafka (lỗi trên Windows).
         prepared_consumer = module.build_consumer()
         module.build_consumer = lambda: prepared_consumer
         def worker():
@@ -88,7 +87,7 @@ def main(publish_interval=0.0):
         kafka_producer = producer.build_producer()
         simulator = ECommerceSimulator(cancel_rate=0)
         today = datetime.now(ZoneInfo("Asia/Ho_Chi_Minh")).date()
-        # UTC 16:59 is 23:59 VN; UTC 17:01 is 00:01 on the next VN day.
+        # 16:59 UTC là 23:59 giờ Việt Nam; 17:01 UTC là 00:01 ngày hôm sau theo giờ Việt Nam.
         boundary = datetime.combine(today - timedelta(days=1), datetime.min.time(), timezone.utc)
         timestamps = [boundary + timedelta(hours=16, minutes=59), boundary + timedelta(hours=17, minutes=1)]
         events = []

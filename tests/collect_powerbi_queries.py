@@ -1,4 +1,4 @@
-"""Capture actual exporter SELECT statements for PostgreSQL integration checks."""
+"""Ghi lại đúng các câu SELECT mà bộ xuất Power BI chạy, để dùng trong kiểm thử với PostgreSQL thật."""
 import json
 import sys
 from pathlib import Path

@@ -1,5 +1,5 @@
 # =============================================================
-# Cấu hình Prometheus Scraper cho Hệ thống Streaming MLOps (Tuần 8)
+# Cấu hình Prometheus: định kỳ đọc (scrape) chỉ số từ các dịch vụ và lưu thành chuỗi thời gian
 # =============================================================
 
 global:

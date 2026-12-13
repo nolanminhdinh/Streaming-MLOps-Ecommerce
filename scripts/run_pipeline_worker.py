@@ -1,9 +1,17 @@
-"""Supervise Kafka consumers and checkpoint incremental MinIO -> warehouse.
+"""Tiến trình chính của service pipeline-worker: giữ cho dữ liệu chảy từ Kafka tới kho.
 
-Object names are immutable (UUIDs). Checkpoints advance only after ETL succeeds.
-CSV backups run separately and cannot block ingestion. A crash may replay a batch;
-warehouse upserts and event versions make it
-safe. Neither model training nor historical-source coverage is fabricated here.
+Mỗi chu kỳ (PIPELINE_POLL_SECONDS, mặc định 30 giây):
+  1. Kiểm tra hai consumer con (Kafka -> MinIO, Kafka -> bảng tồn kho) còn chạy; một consumer dừng thì worker
+     dừng theo để Docker khởi động lại cả service (restart: unless-stopped).
+  2. Liệt kê tệp mới trong MinIO raw/orders chưa có trong checkpoint, chạy ETL cho tối đa
+     PIPELINE_OBJECT_BATCH_SIZE tệp (mặc định 100) vào PostgreSQL.
+  3. Checkpoint (data/pipeline/checkpoint.json) chỉ ghi thêm khi ETL thành công.
+  4. Tự xác nhận ngày đủ dữ liệu (coverage) và làm mới data mart.
+  5. Ghi nhịp tim và số đo vào data/pipeline/status.json (Docker healthcheck và Prometheus đọc tệp này).
+
+Tên tệp trong MinIO không bao giờ đổi (có mã ngẫu nhiên). Nếu worker chết giữa chừng, lô đó có thể
+được chạy lại; nhờ ghi đè theo khóa (upsert) và phiên bản sự kiện nên chạy lại vẫn an toàn.
+Sao lưu CSV chạy riêng nên không thể chặn pipeline. Tiến trình này không huấn luyện mô hình.
 """
 import json
 import logging
@@ -64,7 +72,7 @@ def maybe_refresh_mart(engine):
 
 
 def check_consumers(consumers):
-    """A successful ETL cycle does not imply that ingestion is still alive."""
+    """Báo lỗi (làm worker dừng để Docker khởi động lại) nếu một consumer đã dừng: ETL chạy tốt chưa chắc dữ liệu vẫn đang được nhận từ Kafka."""
     for process in consumers:
         code = process.poll()
         if code is not None:
@@ -103,12 +111,12 @@ def main():
     signal.signal(signal.SIGINT, lambda *_: STOP.set())
     checkpoint = ROOT / "data/pipeline/checkpoint.json"
     heartbeat = ROOT / "data/pipeline/status.json"
-    # Invalidate the previous process's heartbeat even if startup fails.
+    # Ghi đè nhịp tim của lần chạy trước ngay từ đầu, để nếu khởi động lỗi thì healthcheck không đọc nhầm số cũ.
     write_state(heartbeat, {"status": "starting", "checked_at": time.time()})
     state = json.loads(checkpoint.read_text(encoding="utf-8")) if checkpoint.exists() else {}
     migrate()
-    # Install once before starting writers. Replacing views every polling cycle
-    # takes exclusive locks and can deadlock concurrent BI readers.
+    # Cài view bi và data mart một lần lúc khởi động, trước khi bật consumer. Không cài lại mỗi chu kỳ vì thay view
+    # cần khóa độc quyền và có thể gây kẹt (deadlock) với Power BI đang đọc.
     engine = get_engine()
     try:
         with engine.begin() as conn:

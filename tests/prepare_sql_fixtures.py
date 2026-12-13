@@ -1,4 +1,4 @@
-"""Generate Python ABC/XYZ reference results for the isolated PostgreSQL checks."""
+"""Sinh kết quả phân nhóm ABC/XYZ bằng Python làm đáp án mẫu cho các test SQL chạy trên PostgreSQL riêng."""
 import json
 import sys
 from pathlib import Path

@@ -1,3 +1,5 @@
+// Trang Đặt hàng (#/nghiep-vu): đề xuất đặt hàng nhà cung cấp cho từng SKU (từ data mart), lọc theo mức khẩn,
+// chọn số lượng rồi tải phiếu đặt hàng CSV (/api/business/order.csv).
 import { URGENCY_TONE, api, card, day, fill, h, head, matches, money, num, productHref, segmented, setQuery, strip, table, tag } from './core.js';
 import { bullet, columns } from './charts.js';
 

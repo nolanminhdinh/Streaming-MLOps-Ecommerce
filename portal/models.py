@@ -28,6 +28,7 @@ NAMES = {"naive": "Naive", "seasonal_naive": "Seasonal Naive", "moving_average":
 
 
 def mlflow_api(method: str, endpoint: str, **payload) -> dict:
+    """Gọi REST API của MLflow (GET hoặc POST) và trả JSON."""
     url = f"{MLFLOW_URL}/api/2.0/mlflow/{endpoint}"
     response = (requests.get(url, params=payload, timeout=10) if method == "GET" else requests.post(url, json=payload, timeout=10))
     if response.status_code >= 400:
@@ -36,6 +37,7 @@ def mlflow_api(method: str, endpoint: str, **payload) -> dict:
 
 
 def serving(path: str, body: dict | None = None, headers: dict | None = None, timeout: float = 15) -> dict:
+    """Gọi API dự báo (serving); không ném lỗi mạng mà trả {ok, status, data} để trang hiện được lý do."""
     try:
         response = (requests.get(SERVING_URL + path, timeout=timeout) if body is None
                     else requests.post(SERVING_URL + path, json=body, headers=headers, timeout=timeout))
@@ -51,6 +53,7 @@ def serving(path: str, body: dict | None = None, headers: dict | None = None, ti
 # ───────────────────────── Đọc MLflow ─────────────────────────
 
 def parse_run(run: dict, experiment: str) -> dict:
+    """Rút các thông tin cần hiện từ một run MLflow: thuật toán, WAPE, bias, nguồn dữ liệu..."""
     info, data = run["info"], run.get("data", {})
     params = {p["key"]: p["value"] for p in data.get("params", [])}
     metrics = {m["key"]: m["value"] for m in data.get("metrics", [])}
@@ -84,10 +87,12 @@ def group_runs(runs: list[dict], gap: float = 1800) -> list[dict]:
 
 
 def usable(value) -> bool:
+    """Có phải số hữu hạn dùng được không."""
     return isinstance(value, (int, float)) and math.isfinite(value)
 
 
 def training_groups() -> list[dict]:
+    """Các lượt huấn luyện (gom từ run của hai experiment: của cổng và của dòng lệnh), mới nhất trước."""
     groups = []
     for name in (EXPERIMENT_PORTAL, EXPERIMENT_BASELINE):
         try:
@@ -101,6 +106,7 @@ def training_groups() -> list[dict]:
 
 
 def versions() -> list[dict]:
+    """Các phiên bản mô hình trong Model Registry, kèm cờ phiên bản nào đang phục vụ (theo manifest)."""
     found = mlflow_api("GET", "model-versions/search", filter=f"name='{MODEL_NAME}'", max_results=100).get("model_versions", [])
     serving_version = str((read_json(MANIFEST, {}) or {}).get("version"))
     result = []
@@ -143,6 +149,7 @@ def overview() -> dict:
 
 
 def drift_summary() -> dict | None:
+    """Kết quả kiểm tra drift gần nhất (data/monitoring_reports/drift_summary.json), kèm cờ biết rõ nguồn dữ liệu hay không."""
     summary = read_json(DATA / "monitoring_reports/drift_summary.json")
     if not summary:
         return None
@@ -151,6 +158,7 @@ def drift_summary() -> dict | None:
 
 
 def audit(limit: int = 30) -> list[dict]:
+    """Nhật ký triển khai/khôi phục mô hình gần nhất (data/portal/model_audit.jsonl)."""
     try:
         lines = AUDIT.read_text(encoding="utf-8").splitlines()
     except OSError:
@@ -159,6 +167,7 @@ def audit(limit: int = 30) -> list[dict]:
 
 
 def record(entry: dict) -> dict:
+    """Thêm một dòng vào nhật ký triển khai mô hình."""
     AUDIT.parent.mkdir(parents=True, exist_ok=True)
     entry = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **entry}
     with open(AUDIT, "a", encoding="utf-8") as handle:
@@ -169,6 +178,7 @@ def record(entry: dict) -> dict:
 # ───────────────────────── Cổng chất lượng ─────────────────────────
 
 def artifact_names(run_id: str) -> set[str]:
+    """Tên các tệp trong thư mục model/ của run (để kiểm tra run có đủ tệp mô hình)."""
     files = mlflow_api("GET", "artifacts/list", run_id=run_id, path="model").get("files", [])
     return {f["path"].rsplit("/", 1)[-1] for f in files if not f.get("is_dir")}
 
@@ -195,6 +205,7 @@ def assess(run: dict, group: dict | None, names: set[str], manifest: dict) -> di
 
 
 def find_target(run_id: str | None, version: str | None) -> tuple[dict, dict | None, str | None]:
+    """Tìm run cần triển khai, theo mã run hoặc theo số phiên bản trong Registry."""
     if version:
         match = next((v for v in versions() if str(v["version"]) == str(version)), None)
         if not match:
@@ -211,6 +222,7 @@ def find_target(run_id: str | None, version: str | None) -> tuple[dict, dict | N
 
 
 def check_target(run_id: str | None = None, version: str | None = None) -> dict:
+    """Chạy cổng chất lượng cho run/phiên bản được chọn và so với mô hình đang phục vụ; chỉ đọc, không triển khai."""
     run, group, version = find_target(run_id, version)
     manifest = read_json(MANIFEST, {}) or {}
     result = assess(run, group, artifact_names(run["run_id"]), manifest)
@@ -223,6 +235,7 @@ def check_target(run_id: str | None = None, version: str | None = None) -> dict:
 # ───────────────────────── Triển khai ─────────────────────────
 
 def registry_client():
+    """Tạo MlflowClient để ghi vào Registry (giới hạn số lần thử lại để không treo lâu)."""
     os.environ.setdefault("MLFLOW_HTTP_REQUEST_MAX_RETRIES", "2")
     os.environ.setdefault("MLFLOW_HTTP_REQUEST_TIMEOUT", "15")
     from mlflow.tracking import MlflowClient
@@ -241,11 +254,13 @@ def read_run_spec(run_id: str) -> dict:
 
 
 def reload_serving() -> dict:
+    """Yêu cầu API dự báo nạp lại mô hình theo manifest mới."""
     token = os.getenv("MODEL_RELOAD_TOKEN")
     return serving("/model/reload", body={}, headers={"X-Reload-Token": token} if token else None, timeout=90)
 
 
 def register(client, run: dict) -> str:
+    """Đăng ký run thành một phiên bản mới trong Registry và chờ tối đa 60 giây đến khi sẵn sàng; trả số phiên bản."""
     created = client.create_model_version(
         name=MODEL_NAME, source=f"runs:/{run['run_id']}/model", run_id=run["run_id"],
         description=f"Đăng ký từ cổng điều hành: {run['algorithm']}, CV WAPE = {run['wape']}%.",
@@ -306,6 +321,7 @@ def deploy(run_id: str | None = None, version: str | None = None, confirm: str =
 
 
 def build_manifest(run: dict, model_file: str, version: str, stage: str, spec: dict, previous: dict) -> dict:
+    """Dựng nội dung data/model_manifest.json cho phiên bản sắp phục vụ (giữ vài thông số từ manifest cũ)."""
     metrics = {name: float(run[key]) for name, key in (("cv_wape", "wape"), ("cv_mae", "mae"), ("cv_rmse", "rmse")) if usable(run[key])}
     return {"model_registry_name": MODEL_NAME, "version": version, "stage": stage, "champion_algorithm": run["algorithm"],
             "metrics": metrics, "run_id": run["run_id"], "model_file": model_file, "target_variable": "daily_demand_t_plus_1",
@@ -317,6 +333,7 @@ def build_manifest(run: dict, model_file: str, version: str, stage: str, spec: d
 
 
 def restore(previous_bytes: bytes | None):
+    """Khôi phục manifest cũ khi triển khai thất bại (ghi tệp tạm rồi thay thế để không để lại tệp dở)."""
     if previous_bytes is None:
         MANIFEST.unlink(missing_ok=True)
         return

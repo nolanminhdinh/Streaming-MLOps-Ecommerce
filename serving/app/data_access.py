@@ -44,7 +44,13 @@ def _database_url() -> str:
 
 
 class WarehouseRepository:
-    """Đọc dữ liệu kho với cache TTL ngắn và circuit breaker."""
+    """Đọc dữ liệu kho, có bộ nhớ đệm ngắn hạn và cơ chế ngắt mạch.
+
+    - Bộ nhớ đệm (cache): kết quả truy vấn được giữ vài chục giây (TTL) để nhiều request liền nhau
+      không phải hỏi lại PostgreSQL.
+    - Ngắt mạch (circuit breaker): khi kết nối lỗi, tạm ngừng gọi kho trong DB_RETRY_SECONDS giây
+      để request sau trả lời ngay bằng nguồn dự phòng thay vì chờ hết thời gian kết nối.
+    """
 
     def __init__(self, database_url: Optional[str] = None, enabled: Optional[bool] = None):
         self.database_url = database_url or _database_url()
@@ -248,7 +254,8 @@ class WarehouseRepository:
         if not history or not any(h["daily_demand"] > 0 for h in history):
             return None
 
-        # ffill rồi bfill giá đơn vị cho ngày không bán (khớp aggregate_daily)
+        # Ngày không bán thì lấy giá của ngày có bán gần nhất trước đó (ffill), nếu không có thì ngày sau (bfill);
+        # giống cách aggregate_daily làm lúc huấn luyện
         last_price = None
         for h in history:
             if h["avg_unit_price"] is None:

@@ -1,4 +1,4 @@
-"""Regressions for lossless raw ingestion, invalid payloads and event ordering."""
+"""Kiểm tra lỗi cũ không tái diễn: không mất bản tin thô, xử lý bản tin hỏng, thứ tự phiên bản sự kiện."""
 from datetime import date
 from types import SimpleNamespace
 from unittest import mock
@@ -201,7 +201,7 @@ def test_failed_csv_write_preserves_previous_dataset(tmp_path):
 
 @pytest.mark.skipif(os.getenv("RUN_POWERBI_SQL_TESTS") != "1", reason="Opt-in PostgreSQL integration")
 def test_postgres_rejects_stale_order_and_inventory_and_extends_calendar():
-    # All schemas, sequences and rows below are session-local and rolled back.
+    # Mọi schema, bộ đếm và dòng dưới đây chỉ tồn tại trong phiên và được hoàn tác.
     engine = get_engine()
     with engine.connect() as conn:
         transaction = conn.begin()

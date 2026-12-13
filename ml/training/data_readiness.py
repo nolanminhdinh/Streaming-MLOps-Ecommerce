@@ -1,4 +1,9 @@
-"""Training-data readiness gate and supervisor notification helpers."""
+"""Kiểm tra dữ liệu có đủ để huấn luyện hay chưa ("cổng" dữ liệu huấn luyện) và báo cho người giám sát.
+
+Nếu lịch sử quá ngắn để chia các đợt kiểm tra walk-forward, huấn luyện dừng có chủ đích
+(InsufficientTrainingDataError) và kết quả được ghi ra data/training_status.json; nếu có cấu hình
+TRAINING_ALERT_WEBHOOK_URL thì gửi thêm thông báo qua webhook.
+"""
 
 from __future__ import annotations
 
@@ -21,7 +26,7 @@ DEFAULT_MAX_LAG_DAYS = 28
 
 
 class InsufficientTrainingDataError(RuntimeError):
-    """Training is deliberately stopped because history cannot support CV."""
+    """Lỗi báo dừng huấn luyện có chủ đích vì lịch sử không đủ ngày để kiểm tra chéo theo thời gian."""
 
     def __init__(self, report: dict[str, Any]):
         self.report = report
@@ -41,12 +46,15 @@ def required_history_days(
     min_train_days: int = DEFAULT_MIN_TRAIN_DAYS,
     max_lag_days: int = DEFAULT_MAX_LAG_DAYS,
 ) -> tuple[int, int]:
-    """Return (minimum evaluation dates, minimum source calendar coverage)."""
+    """Trả về (số ngày tối thiểu để đánh giá, số ngày lịch tối thiểu cần có trong dữ liệu nguồn).
+
+    Số ngày đánh giá = n_splits x test_days + validation_days + min_train_days.
+    """
     if min(n_splits, test_days, validation_days, min_train_days) < 1 or max_lag_days < 0:
         raise ValueError("Training history window values must be positive.")
     evaluation_days = n_splits * test_days + validation_days + min_train_days
-    # Feature engineering drops max_lag rows for lag warm-up and one final row
-    # because the target is t+1.
+    # Bước tạo đặc trưng bỏ max_lag ngày đầu (chưa đủ dữ liệu cho đặc trưng trễ) và ngày cuối
+    # (chưa biết số bán ngày t+1 để làm nhãn), nên nguồn cần thêm max_lag + 1 ngày.
     source_days = evaluation_days + max_lag_days + 1
     return evaluation_days, source_days
 
@@ -122,7 +130,7 @@ def assess_order_history(
     min_train_days: int = DEFAULT_MIN_TRAIN_DAYS,
     max_lag_days: int = DEFAULT_MAX_LAG_DAYS,
 ) -> dict[str, Any]:
-    """Assess source-order coverage before feature engineering starts."""
+    """Đánh giá bảng đơn hàng nguồn (trước khi tạo đặc trưng) có đủ số ngày để huấn luyện không."""
     evaluation_days, source_days = required_history_days(
         n_splits, test_days, validation_days, min_train_days, max_lag_days
     )
@@ -146,8 +154,8 @@ def assess_order_history(
         available_days = int((distinct.iloc[-1] - distinct.iloc[0]).days + 1)
         start, end = distinct.iloc[0].date().isoformat(), distinct.iloc[-1].date().isoformat()
     calendar_span_days = available_days
-    # A wide min/max range with only a few observed dates is not usable history.
-    # Missing dates are not confirmed zero-sales dates.
+    # Khoảng từ ngày đầu đến ngày cuối rộng mà chỉ có vài ngày có dữ liệu thì không dùng được làm lịch sử.
+    # Ngày không có dữ liệu không được coi là ngày bán 0 đã xác nhận.
     available_days = len(distinct)
     evaluation_available = max(0, available_days - max_lag_days - 1)
     report = _base_report(
@@ -183,7 +191,7 @@ def assess_feature_history(
     min_train_days: int = DEFAULT_MIN_TRAIN_DAYS,
     max_lag_days: int = DEFAULT_MAX_LAG_DAYS,
 ) -> dict[str, Any]:
-    """Assess usable target dates when only an existing Feature Store is available."""
+    """Đánh giá số ngày dùng được khi chỉ có sẵn Feature Store (bảng đặc trưng đã tạo), không có đơn nguồn."""
     evaluation_days, source_days = required_history_days(
         n_splits, test_days, validation_days, min_train_days, max_lag_days
     )
@@ -235,7 +243,7 @@ def _write_status(path: Path, report: dict[str, Any]) -> None:
 
 
 def publish_training_status(report: dict[str, Any]) -> dict[str, Any]:
-    """Persist status and send a transition/change notification when configured."""
+    """Ghi kết quả kiểm tra ra tệp trạng thái; nếu trạng thái đổi và có cấu hình webhook thì gửi thông báo."""
     path = _status_path()
     previous = _read_previous_status(path)
     current = dict(report)
@@ -312,7 +320,7 @@ def publish_training_status(report: dict[str, Any]) -> dict[str, Any]:
                 logger.warning("Training readiness notification delivered to configured webhook.")
             else:
                 logger.error("Training readiness webhook returned HTTP %s.", current["notification"]["http_status"])
-        except Exception as exc:  # Notification failure must not hide the persisted alert.
+        except Exception as exc:  # Gửi thông báo lỗi cũng không được làm mất kết quả đã ghi vào tệp.
             current["notification"]["error_type"] = exc.__class__.__name__
             logger.error("Could not deliver training readiness webhook (%s).", exc.__class__.__name__)
         _write_status(path, current)

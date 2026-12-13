@@ -1,4 +1,4 @@
-"""Validate the completed evidence set and package it without deleting attempts."""
+"""Kiểm tra bộ bằng chứng nghiệm thu đã đủ rồi đóng gói, không xóa lần thử nào."""
 from datetime import datetime,timezone
 import ast
 import hashlib

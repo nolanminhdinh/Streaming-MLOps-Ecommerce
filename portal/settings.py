@@ -29,6 +29,7 @@ EXPERIMENT_PORTAL = "demand-forecasting-portal"
 
 
 def read_json(path: Path, default=None):
+    """Đọc tệp JSON; tệp không có hoặc hỏng thì trả `default`."""
     try:
         return json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):

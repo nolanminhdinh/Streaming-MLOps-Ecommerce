@@ -1,19 +1,20 @@
-"""
-pipeline.py
------------
-Orchestrator điều phối toàn bộ chu trình ETL:
-  MinIO (Data Lake) → Transform & Clean → Data Quality Validation → PostgreSQL (Star Schema).
+"""Điều phối một mẻ ETL: kho thô MinIO -> chuẩn hóa -> kiểm định -> kho dữ liệu PostgreSQL.
 
-Quy trình:
-  1. [EXTRACT]    Đọc các file Parquet phân vùng theo ngày/platform từ MinIO.
-  2. [TRANSFORM]  Chuẩn hóa schema Shopee + TikTok, làm sạch dữ liệu, xử lý missing & outliers.
-  3. [VALIDATE]   Kiểm định tính toàn vẹn (Null checks, Range checks, Logic thời gian).
-  4. [LOAD]       Upsert các bảng Dimension và nạp Fact_Orders vào PostgreSQL.
+Bốn bước của một mẻ:
+  1. EXTRACT    đọc các tệp Parquet đơn hàng từ MinIO (extract.py).
+  2. TRANSFORM  đưa đơn Shopee và TikTok về cùng cấu trúc, đổi kiểu và giờ (transform.py).
+  3. VALIDATE   kiểm định từng dòng (data_validation.py), tách đơn trùng mã (identity.py), bỏ dòng
+                trùng, lưu dòng bị từ chối vào khu cách ly (quarantine.py), rồi kiểm tra đối soát:
+                số dòng thô = số dòng hợp lệ + số dòng trùng + số dòng bị cách ly.
+  4. LOAD       ghi dòng hợp lệ vào bảng chiều và Fact_Orders (load.py).
+Kết quả là một dict thống kê (mã mẻ, số dòng từng bước, mã lỗi, độ trễ...); worker lưu dict này
+thành tệp data/pipeline/runs/<mã mẻ>.json để cổng điều hành và báo cáo dùng lại.
 
-Sử dụng:
-  python warehouse/etl/pipeline.py --date 2026-09-24
-  python warehouse/etl/pipeline.py --dry-run
-  python warehouse/etl/pipeline.py --all-dates
+Bình thường hàm run_etl_pipeline được scripts/run_pipeline_worker.py gọi cho các tệp mới. Chạy tay
+(chỉ khi pipeline-worker KHÔNG chạy, nếu không sẽ làm hỏng đối soát):
+  python warehouse/etl/pipeline.py --date 2026-09-24   # chỉ các tệp của một ngày
+  python warehouse/etl/pipeline.py --dry-run           # chạy thử, không ghi vào kho
+  python warehouse/etl/pipeline.py --all-dates         # mọi tệp trên MinIO
 """
 
 import argparse
@@ -27,7 +28,7 @@ from typing import Optional
 
 import pandas as pd
 
-# Cho phép import các module trong cùng package
+# Thêm thư mục gốc dự án vào đường dẫn tìm module để import được gói warehouse khi chạy trực tiếp.
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 
 from warehouse.etl.extract import build_minio_client, extract_orders
@@ -52,16 +53,15 @@ def run_etl_pipeline(
     batch_size: int = 1000,
     object_names: Optional[list[str]] = None,
 ) -> dict:
-    """
-    Thực thi chu trình ETL hoàn chỉnh.
+    """Chạy trọn một mẻ ETL và trả về dict thống kê.
 
-    Args:
-        target_date: Ngày cụ thể cần xử lý (None = xử lý toàn bộ partition tìm thấy).
-        dry_run: Nếu True, dừng lại ở bước Validate và không ghi vào PostgreSQL.
-        batch_size: Kích thước batch nạp vào PostgreSQL.
-
-    Returns:
-        dict thống kê kết quả thực thi.
+    Tham số:
+        target_date: chỉ xử lý tệp của ngày này (None = mọi tệp tìm thấy).
+        dry_run: True thì dừng sau bước kiểm định, không ghi gì vào kho và khu cách ly.
+        batch_size: số dòng mỗi lượt ghi vào PostgreSQL.
+        object_names: danh sách tệp cụ thể cần xử lý (worker truyền các tệp mới); có thì bỏ qua target_date.
+    Trạng thái trả về: SUCCESS, NO_DATA (không có tệp), EMPTY_CLEAN_DATA (không có dòng hợp lệ),
+    DRY_RUN_SUCCESS. Lỗi đọc/ghi thì báo lỗi ra ngoài để worker không đánh dấu tệp là đã xong.
     """
     start_time = time.time()
     logger.info("╔" + "═" * 58 + "╗")
@@ -70,6 +70,7 @@ def run_etl_pipeline(
     date_str = target_date.strftime("%Y-%m-%d") if target_date else "ALL AVAILABLE"
     logger.info("Target Date: %s | Dry Run: %s | Batch Size: %d", date_str, dry_run, batch_size)
 
+    # Mã mẻ = thời điểm bắt đầu (giờ Việt Nam) + chuỗi ngẫu nhiên, ví dụ 20261213T140405-3a31...
     stats = {
         "run_id": pd.Timestamp.now(tz=BUSINESS_TZ).strftime("%Y%m%dT%H%M%S") + "-" + uuid.uuid4().hex,
         "status": "FAILED",
@@ -110,7 +111,7 @@ def run_etl_pipeline(
     stats["unified_records"] = len(unified_df)
     logger.info("✓ Unify schema (Shopee + TikTok): %d records", len(unified_df))
 
-    # Normalize every source row; validation must see errors before filtering/dedupe.
+    # Chỉ chuẩn hóa, chưa bỏ dòng nào: mọi dòng phải qua kiểm định trước để dòng sai được cách ly kèm lý do.
     transformed_df, quality_report = clean_data(unified_df, return_report=True, preserve_invalid=True)
     logger.info(
         "✓ Clean data hoàn tất: %d records giữ lại (%d duplicate bị loại)",
@@ -124,25 +125,28 @@ def run_etl_pipeline(
     validator = DataValidator()
     clean_df, quarantine_df, val_report = validator.validate(transformed_df)
     val_report.print_summary()
-    # Hai đơn khác nhau dùng chung mã (khác create_time) bị cách ly thay vì gộp bằng upsert.
+    # Hai đơn khác nhau dùng chung mã (khác create_time) bị cách ly, thay vì bị gộp làm một khi ghi.
     clean_df, conflict_df = split_identity_conflicts(clean_df, lookup=stored_create_times)
     if not conflict_df.empty:
         quarantine_df = pd.concat([quarantine_df, conflict_df], ignore_index=True)
         val_report.error_counts[CONFLICT_REASON] = len(conflict_df)
         logger.warning("Cách ly %d dòng: mã đơn đã thuộc về đơn khác (%s).", len(conflict_df), CONFLICT_REASON)
+    # Sau kiểm định mới bỏ dòng trùng (giữ bản cập nhật mới nhất của mỗi dòng hàng).
     valid_before_dedupe = clean_df
     clean_df, duplicates = deduplicate_lines(clean_df)
     stats["duplicates_removed"] = duplicates
     stats["validation_errors"] = val_report.error_counts
     stats["quarantine_object"] = None
     if not dry_run:
-        # Propagate storage failures: no SUCCESS if the rejection audit could not be saved.
+        # Lưu dòng bị từ chối lên MinIO. Lưu lỗi thì báo lỗi ra ngoài: không được báo SUCCESS khi chưa lưu
+        # được bằng chứng của các dòng bị từ chối.
         stats["quarantine_object"] = persist_quarantine(minio_client, quarantine_df, stats["run_id"])
 
     stats["clean_records"] = len(clean_df)
     stats["quarantined_records"] = len(quarantine_df)
     stats["contract"] = "ecommerce.orders/1.0"
     stats["object_accounting"] = object_accounting(raw_df, valid_before_dedupe, clean_df, quarantine_df)
+    # Đối soát: mọi dòng thô phải nằm ở đúng một trong ba nhóm (hợp lệ, trùng, bị cách ly); lệch là lỗi.
     stats["accounted_records"] = len(clean_df) + duplicates + len(quarantine_df)
     if stats["accounted_records"] != stats["raw_records"]:
         raise RuntimeError("ETL accounting mismatch: raw != valid + duplicates + rejected")
@@ -177,6 +181,7 @@ def run_etl_pipeline(
                 stats["status"] = "LOAD_ERROR"
                 raise
 
+    # Độ trễ của mẻ: từ lúc consumer nhận bản tin đến bây giờ (lúc mẻ ghi xong).
     finished_at = pd.Timestamp.now(tz="UTC")
     stats["completed_at"] = finished_at.isoformat()
     stats["ingest_to_warehouse_seconds"] = latency_summary(raw_df, finished_at) if not dry_run else None
@@ -193,6 +198,7 @@ def run_etl_pipeline(
 
 
 def main():
+    """Chạy tay một mẻ ETL từ dòng lệnh, có giữ khóa pipeline_lock để không chạy chồng với tác vụ khác."""
     parser = argparse.ArgumentParser(description="ETL Pipeline: MinIO → PostgreSQL")
     parser.add_argument(
         "--date",
@@ -227,7 +233,7 @@ def main():
             logger.error("Định dạng ngày không hợp lệ. Vui lòng dùng YYYY-MM-DD")
             sys.exit(1)
     elif not args.all_dates:
-        # Mặc định lấy ngày hôm nay theo múi giờ nghiệp vụ (khớp cách consumer phân vùng MinIO)
+        # Không chọn ngày thì lấy hôm nay theo giờ Việt Nam (khớp cách consumer chia thư mục trên MinIO).
         target_date = pd.Timestamp.now(tz=BUSINESS_TZ).to_pydatetime()
 
     try:

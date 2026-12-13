@@ -1,4 +1,4 @@
-"""Import and backup share SQL; backups are independent from the main worker."""
+"""Power BI và bản sao lưu CSV dùng chung câu SQL; sao lưu chạy độc lập với worker chính."""
 from pathlib import Path
 from unittest import mock
 

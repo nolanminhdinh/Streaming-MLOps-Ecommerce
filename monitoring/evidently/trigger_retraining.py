@@ -1,7 +1,9 @@
 """
 trigger_retraining.py
 ---------------------
-Quy trình Tái huấn luyện Vòng lặp Khép kín (Closed-Loop Retraining Trigger):
+Kích hoạt huấn luyện lại khi phát hiện dữ liệu thay đổi (drift).
+Script này được người vận hành chạy thủ công (hoặc qua cổng điều hành), không tự chạy theo lịch.
+Các bước:
   1. Đọc kết quả phân tích Data Drift từ drift_summary.json (drift_detector.py).
   2. Đánh giá điều kiện kích hoạt:
      - Tỷ lệ features bị drift >= ngưỡng (dataset drift)
@@ -202,7 +204,7 @@ class ClosedLoopRetrainer:
             with open(self.manifest_path, "rb") as f:
                 previous_manifest_bytes = f.read()
         old_manifest = self._read_json(self.manifest_path)
-        # Legacy manifests may omit fingerprints: recover only from a matching spec.
+        # Manifest cũ có thể thiếu dấu vân tay dữ liệu: chỉ lấy lại từ feature_spec khi khớp với manifest.
         data_origin = old_manifest.get("data_origin")
         datasets = old_manifest.get("source_datasets")
         if datasets is None:

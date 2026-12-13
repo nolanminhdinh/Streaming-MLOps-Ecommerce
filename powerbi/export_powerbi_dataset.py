@@ -1,10 +1,9 @@
 """
-Export Power BI data marts from the PostgreSQL warehouse.
+Xuất dữ liệu cho Power BI từ kho PostgreSQL ra tệp CSV (powerbi/data/*.csv) và cài các view vw_powerbi_*.
 
-Every sales, inventory, and forecast value in these CSVs is read from persisted
-warehouse facts. This exporter deliberately has no synthetic-data fallback:
-without warehouse facts the dashboard should be empty/error, not plausible but
-misleading.
+Mọi số bán hàng, tồn kho, dự báo trong CSV đều đọc từ dữ liệu đã lưu trong kho. Cố ý không có dữ liệu giả
+dự phòng: kho trống thì báo cáo trống hoặc báo lỗi, thay vì hiện số trông hợp lý nhưng sai.
+Báo cáo PBIP hiện đọc thẳng schema mart; CSV là bản sao lưu (service csv-backup, profile backup).
 """
 
 from __future__ import annotations
@@ -129,8 +128,7 @@ def _install_views(conn: Any) -> None:
     sql_path = os.path.join(os.path.dirname(__file__), "views_for_powerbi.sql")
     with open(sql_path, "r", encoding="utf-8") as sql_file:
         script = sql_file.read()
-    # The view file contains only standalone CREATE OR REPLACE VIEW statements.
-    # Execute each separately so this also works with SQLAlchemy 2.x drivers.
+    # Tệp view chỉ gồm các câu CREATE OR REPLACE VIEW độc lập; chạy từng câu một để chạy được với SQLAlchemy 2.x.
     for statement in script.split(";"):
         if statement.strip():
             conn.execute(text(statement))
@@ -160,7 +158,7 @@ def _write_csv(path: str, columns: Sequence[str], rows: Iterable[dict[str, Any]]
 
 
 def export_powerbi_data(output_dir: str | None = None, *, install_views: bool = True) -> str:
-    """Refresh the Power BI CSV data marts from PostgreSQL warehouse facts."""
+    """Đọc kho PostgreSQL và ghi lại các tệp CSV cho Power BI."""
     try:
         from dotenv import load_dotenv
         from sqlalchemy import create_engine

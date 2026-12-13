@@ -1,4 +1,5 @@
-# Dockerfile cho FastAPI Model Serving & Quản trị Tồn kho (Tuần 7)
+# Image của service fastapi (dịch vụ dự báo, cổng 8000). Mã serving/ được chép vào image,
+# nên sửa mã serving xong phải build lại: docker compose up -d --build fastapi
 FROM python:3.12-slim
 
 WORKDIR /app
@@ -12,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-# MLflow 2.14 imports pkg_resources; setuptools 81 removed that module.
+# MLflow 2.14 cần module pkg_resources, mà setuptools từ bản 81 đã bỏ, nên ghim setuptools bản cũ.
 RUN pip install --no-cache-dir "setuptools<81"
 
 # Copy mã nguồn serving theo cấu trúc package serving/app

@@ -1,7 +1,6 @@
-"""Rollback-only PostgreSQL checks in isolated source/reporting schemas.
+"""Test PostgreSQL trong schema nguồn/báo cáo tách riêng, luôn hoàn tác.
 
-No production rows or identity sequences are touched. Opt in with
-RUN_WAREHOUSE_SCHEMA_TESTS=1.
+Không đụng dữ liệu thật hay bộ đếm khóa. Bật bằng RUN_WAREHOUSE_SCHEMA_TESTS=1.
 """
 import os
 from pathlib import Path

@@ -1,4 +1,4 @@
-"""Append verified pipeline results; preserve the earlier modelling revision."""
+"""Thêm kết quả pipeline đã kiểm chứng vào bản báo cáo đồ án cũ (bản trước 21/11); giữ nguyên phần mô hình đã viết."""
 from datetime import datetime
 import json
 from pathlib import Path

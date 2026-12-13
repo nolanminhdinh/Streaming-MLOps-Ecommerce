@@ -1,3 +1,4 @@
+"""Kiểm tra phần hoàn thiện pipeline (không cần dịch vụ thật): tương thích schema, backfill, độ trễ, nhịp tim worker, bất thường khối lượng, bộ nhận cảnh báo, dự báo theo lô."""
 from datetime import date,datetime,timedelta,timezone
 import json
 from types import SimpleNamespace

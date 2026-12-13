@@ -142,9 +142,8 @@ class ABCXYZClassifier:
 
         total_rev_all = sku_revenue["total_revenue"].sum()
         if not np.isfinite(total_rev_all) or total_rev_all <= 0:
-            # Historical sources may omit prices or mix currencies. In that
-            # case classify ABC by units sold instead of assigning every SKU
-            # to A from an all-zero revenue series.
+            # Nguồn lịch sử có thể thiếu giá hoặc lẫn đơn vị tiền. Khi đó phân nhóm ABC theo số lượng
+            # bán, thay vì xếp mọi SKU vào nhóm A vì doanh thu toàn bằng 0.
             logger.warning(
                 "Không có doanh thu dương để phân loại ABC; chuyển sang tổng số lượng bán theo SKU."
             )

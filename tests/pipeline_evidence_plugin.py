@@ -1,4 +1,7 @@
-"""Opt-in per-test evidence. Explicit snapshots avoid dumping secrets from locals."""
+"""Plugin pytest ghi bằng chứng cho từng test (chỉ khi chạy với --pipeline-evidence-dir).
+
+Chỉ ghi những gì test chủ động đưa vào (fixture case_data), không chép biến cục bộ, để không lộ mật khẩu/khóa.
+"""
 from datetime import date,datetime
 from decimal import Decimal
 import csv
@@ -36,7 +39,7 @@ def directory(config):
 def case_folder(item):
     root=directory(item.config)
     if root is None:return None
-    # Stay below Windows MAX_PATH even in the user's long workspace path.
+    # Rút gọn tên tệp để không vượt giới hạn độ dài đường dẫn của Windows (thư mục dự án đã dài).
     name=re.sub(r"[^A-Za-z0-9_-]+","-",item.name)[:40]+"-"+hashlib.sha256(item.nodeid.encode()).hexdigest()[:10]
     path=root/"cases"/name;path.mkdir(parents=True,exist_ok=True)
     return path

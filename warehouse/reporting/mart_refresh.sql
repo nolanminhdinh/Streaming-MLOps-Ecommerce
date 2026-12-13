@@ -63,7 +63,7 @@ BEGIN
     WHERE mart.dim_date.is_data_confirmed IS DISTINCT FROM EXCLUDED.is_data_confirmed;
     GET DIAGNOSTICS v_rows = ROW_COUNT; v_stats := v_stats || jsonb_build_object('dim_date', v_rows);
 
-    -- ── dim_product: thuộc tính SCD1, nhóm ABC/XYZ trên toàn bộ đơn của kho, lead time mới nhất ──
+    -- ── dim_product: ghi đè thuộc tính bằng giá trị mới nhất (không giữ lịch sử), nhóm ABC/XYZ trên toàn bộ đơn, số ngày chờ hàng mới nhất ──
     INSERT INTO mart.dim_product (product_key, sku, product_name, category, abc_class, xyz_class, matrix_segment,
                                   service_level, reference_selling_price, current_lead_time_days, updated_at)
     SELECT p.product_key, p.sku, COALESCE(NULLIF(p.product_name, ''), p.sku), COALESCE(NULLIF(p.category, ''), 'Chưa phân loại'),
@@ -177,7 +177,7 @@ BEGIN
     WHERE mart.fact_sales_line.source_loaded_at IS DISTINCT FROM EXCLUDED.source_loaded_at;
     GET DIAGNOSTICS v_rows = ROW_COUNT; v_stats := v_stats || jsonb_build_object('fact_sales_line', v_rows);
 
-    -- ── fact_sales_order (accumulating snapshot) cho các đơn có dòng mới/đổi ──
+    -- ── fact_sales_order (mỗi đơn một dòng, cập nhật dần theo các mốc) cho các đơn có dòng mới/đổi ──
     INSERT INTO mart.fact_sales_order
     SELECT MIN(f.order_fact_id), f.order_id, COALESCE(MIN(pl.platform_key), -1),
            COALESCE((ARRAY_AGG(sh.shop_key ORDER BY f.order_fact_id))[1], -1),

@@ -1,9 +1,8 @@
-"""Test 1: real Kafka -> MinIO -> warehouse reconciliation, without model calls.
+"""Kiểm thử 1: đối soát thật Kafka -> MinIO -> kho, không gọi mô hình.
 
-Uses a private consumer group and unique IDs. ETL selects only the Parquet
-objects written by this consumer, using real listing, reads, transforms and
-database writes. Test records remain available for inspection. Exit 1 means
-the integrity gate failed; JSON and Markdown retain the evidence.
+Dùng consumer group riêng và mã đơn riêng. ETL chỉ chọn các tệp Parquet do consumer của lượt thử ghi, nhưng
+liệt kê, đọc, biến đổi và ghi kho đều thật. Dữ liệu thử được giữ lại để xem. Mã thoát 1 nghĩa là không đạt;
+bằng chứng ghi ra JSON và Markdown.
 """
 import json
 import sys
@@ -164,7 +163,7 @@ def main():
                     result["kafka_acks"].append({"event_id": event["_test_event_id"], "topic": metadata.topic,
                                                 "partition": metadata.partition, "offset": metadata.offset})
                 kafka_producer.flush(timeout=15)
-                # Final consumer flush also commits offsets, so wait for it before reads.
+                # Lần ghi cuối của consumer cũng commit offset, nên chờ xong rồi mới đọc kết quả.
                 time.sleep(4)
             finally:
                 consumer_module._running = False

@@ -1,6 +1,6 @@
-"""Validate/apply additive integrity constraints and the BI schema atomically.
+"""Kiểm tra và áp các ràng buộc toàn vẹn (chỉ thêm) cùng schema bi trong một giao dịch.
 
-Default is rollback-only rehearsal. --apply commits after conservation checks.
+Mặc định chỉ diễn tập rồi hoàn tác (rollback). --apply mới ghi thật, sau khi kiểm tra số dòng không đổi.
 """
 import argparse
 from datetime import datetime

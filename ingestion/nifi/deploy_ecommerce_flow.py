@@ -1,5 +1,15 @@
-"""
-Deploy E-Commerce Streaming Pipeline directly onto Apache NiFi Canvas via NiFi REST API.
+"""Dựng sẵn một luồng xử lý đơn hàng trên Apache NiFi bằng REST API của NiFi.
+
+NiFi nằm NGOÀI phạm vi nghiệm thu của đồ án (chạy riêng bằng docker-compose.nifi.yml); tệp này
+chỉ dùng cho phần trình diễn NiFi. Luồng gồm 6 bước nối tiếp:
+  1. Đọc đơn từ Kafka topic ecom.orders.raw (nhóm đọc riêng nifi-ecom-orders-consumer).
+  2. Lấy vài trường từ JSON (mã đơn, sàn, tổng tiền, thời gian tạo).
+  3. Rẽ nhánh theo sàn Shopee / TikTok.
+  4. Đặt tên tệp đích trên MinIO: raw/nifi/orders/platform=<sàn>/ingest_date=<ngày>/<mã đơn>-<uuid>.json
+  5. Ghi tệp vào MinIO.
+  6. Ghi log để theo dõi.
+Chạy: python ingestion/nifi/deploy_ecommerce_flow.py (NiFi phải đang chạy ở localhost:8080).
+Lưu ý: tệp này XÓA mọi processor và kết nối đang có trên màn hình chính của NiFi trước khi dựng lại.
 """
 import sys
 import os
@@ -11,16 +21,17 @@ load_dotenv()
 NIFI_BASE_URL = "http://localhost:8080/nifi-api"
 
 def deploy():
+    """Xóa luồng cũ trên NiFi, tạo 6 processor, cấu hình từng cái rồi nối chúng lại; trả về các processor đã tạo."""
     client = httpx.Client(base_url=NIFI_BASE_URL, timeout=30.0)
     
-    # 1. Get Root Process Group ID
+    # 1. Lấy mã của nhóm xử lý gốc (màn hình chính của NiFi).
     resp = client.get("/process-groups/root")
     resp.raise_for_status()
     root_group = resp.json()
     root_id = root_group["id"]
     print(f"Connected to NiFi. Root Process Group ID: {root_id}")
 
-    # 2. Check and clear any existing processors on root if needed
+    # 2. Xóa các kết nối và processor đang có để dựng lại từ đầu.
     flow_resp = client.get(f"/flow/process-groups/{root_id}")
     flow_resp.raise_for_status()
     flow_data = flow_resp.json().get("processGroupFlow", {}).get("flow", {})
@@ -35,7 +46,7 @@ def deploy():
     for proc in existing_procs:
         pid = proc["id"]
         pver = proc["revision"]["version"]
-        # Stop processor first if running
+        # Processor đang chạy thì phải dừng trước mới xóa được.
         try:
             client.put(f"/processors/{pid}/run-status", json={
                 "revision": {"version": pver},
@@ -47,7 +58,8 @@ def deploy():
 
     print("Canvas cleared for fresh pipeline deployment.")
 
-    # 3. Define processors
+    # 3. Khai báo 6 processor: loại, tên hiển thị, vị trí trên màn hình, thuộc tính, và các nhánh kết quả
+    #    tự bỏ đi (autoTerminated) vì không nối tới đâu.
     processors_def = [
         {
             "key": "kafka",
@@ -146,7 +158,7 @@ def deploy():
     created_procs = {}
 
     for p in processors_def:
-        # Create processor
+        # Tạo processor (lúc đầu chưa có cấu hình).
         create_resp = client.post(f"/process-groups/{root_id}/processors", json={
             "revision": {"version": 0},
             "component": {
@@ -160,7 +172,7 @@ def deploy():
         pid = p_data["id"]
         pver = p_data["revision"]["version"]
         
-        # Configure processor properties and auto-terminated relationships
+        # Gắn thuộc tính và các nhánh tự bỏ đi cho processor vừa tạo.
         config_update = {
             "revision": {"version": pver},
             "component": {
@@ -179,7 +191,7 @@ def deploy():
         created_procs[p["key"]] = update_resp.json()
         print(f"Created & configured: {p['name']}")
 
-    # 4. Wire connections
+    # 4. Nối các processor theo thứ tự 1 -> 2 -> ... -> 6; mỗi kết nối chỉ chuyển các nhánh kết quả được liệt kê.
     connections_def = [
         ("kafka", "json", ["success"], "1 -> 2: Raw Kafka Order"),
         ("json", "route", ["matched"], "2 -> 3: Extracted Attributes"),

@@ -1,4 +1,4 @@
-"""Behavior checks for stochastic SKU history; no database required."""
+"""Kiểm tra bộ sinh lịch sử nhu cầu ngẫu nhiên theo SKU; không cần cơ sở dữ liệu."""
 import random
 import unittest
 from datetime import date, datetime, timedelta

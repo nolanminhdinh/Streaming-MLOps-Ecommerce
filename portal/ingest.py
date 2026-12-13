@@ -119,12 +119,14 @@ def plain(value) -> str:
 
 
 def blank(value) -> bool:
+    """Ô trống: None, NaN hoặc chuỗi chỉ có khoảng trắng."""
     return value is None or (isinstance(value, float) and math.isnan(value)) or (isinstance(value, str) and not value.strip())
 
 
 # ───────────────────────── Đọc tệp ─────────────────────────
 
 def decode_text(payload: bytes) -> str:
+    """Giải mã nội dung tệp văn bản: thử UTF-16 (nếu có dấu BOM), UTF-8, rồi bảng mã Windows tiếng Việt (cp1258)."""
     encodings = ["utf-16"] if payload[:2] in (b"\xff\xfe", b"\xfe\xff") else ["utf-8-sig", "cp1258"]
     for encoding in encodings:
         try:
@@ -158,6 +160,7 @@ def find_records(value, path: str | None = None) -> list[dict]:
 
 
 def parse_file(filename: str, payload: bytes) -> list[dict]:
+    """Đọc tệp tải lên (CSV, JSON hoặc Excel, tối đa 10 MB) thành danh sách bản ghi."""
     if not payload:
         raise ValueError("Tệp rỗng.")
     if len(payload) > MAX_BYTES:
@@ -192,6 +195,7 @@ def parse_file(filename: str, payload: bytes) -> list[dict]:
 
 
 def parse_excel(payload: bytes) -> list[dict]:
+    """Đọc trang tính đầu tiên của tệp Excel; dòng đầu là tên cột, bỏ các dòng trống."""
     from openpyxl import load_workbook
     try:
         sheet = load_workbook(io.BytesIO(payload), read_only=True, data_only=True).active
@@ -208,10 +212,12 @@ def parse_excel(payload: bytes) -> list[dict]:
 # ───────────────────────── Ánh xạ cột ─────────────────────────
 
 def columns_of(records: list[dict]) -> list[str]:
+    """Tên các cột xuất hiện trong 200 bản ghi đầu, giữ thứ tự gặp."""
     return list(dict.fromkeys(str(key) for record in records[:200] for key in record))
 
 
 def detect_kind(columns: list[str]) -> str | None:
+    """Đoán loại dữ liệu theo tên cột: đơn Shopee, đơn TikTok hay tồn kho; không đoán được thì trả None."""
     names = set(columns)
     if names & {"order_sn", "item_sku"}:
         return "shopee"
@@ -223,6 +229,7 @@ def detect_kind(columns: list[str]) -> str | None:
 
 
 def suggest_mapping(kind: str, columns: list[str]) -> dict[str, str]:
+    """Gợi ý ghép cột trong tệp với trường của hợp đồng dữ liệu (trùng tên, hoặc tên tiếng Việt hay gặp); người dùng xác nhận lại."""
     by_name = {plain(c): c for c in reversed(columns)}
     mapping = {}
     for field in FIELDS[kind]["required"] + FIELDS[kind]["optional"]:
@@ -273,6 +280,7 @@ def timestamp(value, vietnam_time: bool = True) -> str:
 
 
 def to_events(kind: str, records: list[dict], mapping: dict[str, str], batch_id: str, vietnam_time: bool = True) -> list[dict]:
+    """Đổi bản ghi trong tệp thành sự kiện đúng định dạng producer gửi lên Kafka (theo bảng ghép cột), gắn mã lô; bỏ mọi cột ngoài hợp đồng."""
     allowed = set(FIELDS[kind]["required"]) | set(FIELDS[kind]["optional"])
     mapping = {field: column for field, column in mapping.items() if field in allowed and column}
     events = []
@@ -299,6 +307,7 @@ def to_events(kind: str, records: list[dict], mapping: dict[str, str], batch_id:
 
 
 def order_key(event: dict) -> str:
+    """Mã dùng để theo dõi sự kiện trong lô: mã đơn (Shopee/TikTok) hoặc SKU (tồn kho)."""
     return str(event.get("order_sn") or event.get("order_id") or event.get("sku") or "")
 
 
@@ -323,6 +332,7 @@ REASON_PREFIXES = (
 
 
 def explain(code: str) -> str:
+    """Đổi mã lý do cách ly của ETL thành câu tiếng Việt dễ hiểu."""
     if code in REASONS:
         return REASONS[code]
     for prefix, text in REASON_PREFIXES:
@@ -367,6 +377,7 @@ def dry_run(kind: str, events: list[dict]) -> dict:
 
 
 def existing_lines(valid) -> int:
+    """Đếm số dòng hợp lệ đã có sẵn trong kho (cùng mã đơn, sàn, mã dòng): gửi lại sẽ chỉ cập nhật, không thêm dòng mới."""
     if not len(valid):
         return 0
     stored = reporting.rows("""SELECT order_id, platform, source_line_id FROM public.fact_orders
@@ -377,6 +388,7 @@ def existing_lines(valid) -> int:
 
 
 def dry_run_inventory(events: list[dict]) -> dict:
+    """Chạy thử dữ liệu tồn kho bằng chính hàm chuẩn bị của consumer tồn kho; báo dòng nào lỗi và vì sao."""
     from ingestion.consumer_inventory_to_postgres import prepare_snapshots
     problems = []
     for index, event in enumerate(events):
@@ -394,6 +406,7 @@ def dry_run_inventory(events: list[dict]) -> dict:
 # ───────────────────────── Gửi Kafka và theo dõi ─────────────────────────
 
 def make_producer():
+    """Tạo Kafka producer: chờ đủ bản sao xác nhận (acks=all), thử lại 3 lần, nén lz4, gửi JSON."""
     from kafka import KafkaProducer
     return KafkaProducer(bootstrap_servers=KAFKA, acks="all", retries=3, linger_ms=50, batch_size=32 * 1024,
                          compression_type="lz4", max_block_ms=10000, request_timeout_ms=15000,
@@ -401,6 +414,7 @@ def make_producer():
 
 
 def committed_offsets(group: str, topic: str) -> dict[int, int]:
+    """Offset đã commit của một consumer group trên từng partition (để biết consumer đã đọc tới đâu)."""
     from kafka import KafkaAdminClient
     admin = KafkaAdminClient(bootstrap_servers=KAFKA, request_timeout_ms=8000)
     try:
@@ -419,10 +433,12 @@ class Batches:
 
     @staticmethod
     def new_id(source: str) -> str:
+        """Mã lô mới: UPL (tải tệp) / API (kéo API) / PSH (hệ thống ngoài đẩy) + thời điểm + 4 ký tự ngẫu nhiên."""
         prefix = {"file": "UPL", "connector": "API", "push": "PSH"}[source]
         return prefix + datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S") + secrets.token_hex(2).upper()
 
     def publish(self, kind: str, events: list[dict], batch_id: str, source: str, label: str, expected: dict | None = None) -> dict:
+        """Ghi tệp lô rồi gửi các sự kiện lên Kafka ở luồng nền; trả thông tin lô ngay."""
         batch = {"id": batch_id, "kind": kind, "source": source, "label": label, "created_at": time.time(),
                  "total": len(events), "acked": 0, "status": "sending", "error": None, "offsets": {},
                  "keys": sorted({order_key(e) for e in events}),
@@ -433,6 +449,7 @@ class Batches:
         return answer
 
     def send(self, batch: dict, events: list[dict], producer=None) -> dict:
+        """Gửi từng sự kiện lên đúng topic, chờ Kafka xác nhận, ghi lại offset để theo dõi lô."""
         topic = TOPIC_INVENTORY if batch["kind"] == "inventory" else TOPIC_ORDERS
         try:
             producer = producer or make_producer()
@@ -460,14 +477,17 @@ class Batches:
         return batch
 
     def save(self, batch: dict):
+        """Ghi tệp trạng thái lô vào data/portal/batches/."""
         with self.lock:
             write_json(BATCHES / (batch["id"] + ".json"), batch)
 
     @staticmethod
     def public(batch: dict) -> dict:
+        """Bản lô để trả cho trang (bỏ danh sách mã đơn)."""
         return {k: v for k, v in batch.items() if k != "keys"}
 
     def list(self, limit: int = 20) -> list[dict]:
+        """Các lô gần nhất, mới nhất trước."""
         if not BATCHES.is_dir():
             return []
         found = [b for b in (read_json(p) for p in BATCHES.glob("*.json")) if b]

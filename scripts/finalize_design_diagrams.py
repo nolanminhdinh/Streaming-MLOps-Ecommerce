@@ -1,4 +1,4 @@
-"""Document, verify and package the new diagrams in the user's reading folder."""
+"""Viết mô tả, kiểm tra và đóng gói các sơ đồ thiết kế mới vào thư mục tài liệu đọc của sinh viên."""
 from pathlib import Path
 from collections import Counter
 import csv
@@ -98,7 +98,7 @@ css='''body{font:17px/1.65 "Segoe UI",Arial,sans-serif;color:#17334d;background:
 index=f'''<!doctype html><html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>10 sơ đồ thiết kế pipeline — 09/11/2026</title><style>{css}</style></head><body><main><a href="../00_MO_MUC_LUC_TAI_LIEU.html">← Mục lục toàn bộ tài liệu</a><h1>10 sơ đồ thiết kế pipeline end-to-end</h1><p>Đinh Công Minh · Bổ sung ngày 09/11/2026 · Power BI do sinh viên tự hoàn thiện.</p><div class="note"><strong>Chỉnh sửa:</strong> mở tệp StarUML bên dưới, chọn diagram trong Model Explorer và nhấn Ctrl+9. <strong>Đọc/chèn báo cáo:</strong> dùng SVG hoặc PNG từ cùng đặc tả thiết kế, dựng độc lập. Ảnh xuất trực tiếp từ StarUML được giữ riêng với dấu dùng thử.</div><div class="links"><a href="MO_BANG_STARUML_10_SO_DO_PIPELINE.mdj">Mở dự án StarUML chỉnh sửa được</a><a href="Huong_dan_chon_va_chen_so_do_vao_bao_cao.md">Hướng dẫn và vị trí chèn</a><a href="BO_10_SO_DO_THIET_KE_2026-11-09.zip">Gói ZIP toàn bộ sơ đồ</a></div><ol>{''.join(f'<li><a href="#so-do-{d["slug"][:2]}">{esc(d["title"])}</a></li>' for d in spec['diagrams'])}</ol>{''.join(cards)}<p>Các hình mô tả thiết kế đối chiếu mã nguồn, không thay thế bằng chứng nghiệm thu runtime. Nguồn công cụ: <a href="https://staruml.io/download/">StarUML chính thức</a>.</p></main></body></html>'''
 (OUT/'00_MO_XEM_10_SO_DO.html').write_text(index,encoding='utf-8')
 
-# Structural round-trip checks on the actual native project.
+# Kiểm tra cấu trúc: mở lại chính tệp dự án sơ đồ đã sinh và so với đặc tả.
 ids={};references=[];duplicates=[];counts=Counter()
 def visit(value):
     if isinstance(value,dict):
@@ -124,7 +124,7 @@ for d in spec['diagrams']:
     with Image.open(OUT/'02_Anh_PNG_do_phan_giai_cao'/(d['slug']+'.png')) as picture:
         assert picture.size==(d['width']*2,d['height']*2)
 
-# Update the existing reading index with an explicit new dated section.
+# Thêm một mục mới có ghi ngày vào trang mục lục tài liệu hiện có.
 main_index=BUNDLE/'00_MO_MUC_LUC_TAI_LIEU.html'
 main_text=main_index.read_text(encoding='utf-8')
 addition='<section id="bo-sung-so-do-20261109" class="panel"><h2>9. Sơ đồ thiết kế — bổ sung 09/11/2026</h2><p>10 sơ đồ UML/ERD; tệp StarUML chỉnh sửa được, ảnh SVG/PNG, nguồn thiết kế và hướng dẫn chèn báo cáo.</p><p><a href="09_So_do_thiet_ke_2026-11-09/00_MO_XEM_10_SO_DO.html">Mở bộ sơ đồ và hướng dẫn</a> · <a href="09_So_do_thiet_ke_2026-11-09/MO_BANG_STARUML_10_SO_DO_PIPELINE.mdj">Dự án StarUML</a></p></section>'
@@ -172,7 +172,7 @@ with zipfile.ZipFile(archive,'w',zipfile.ZIP_DEFLATED,compresslevel=6) as z:
 with zipfile.ZipFile(archive) as z:assert z.testzip() is None
 (OUT/(archive.name+'.sha256.txt')).write_text(sha(archive)+'  '+archive.name+'\n',encoding='utf-8')
 
-# Refresh the overall file inventory after adding this dated section.
+# Cập nhật lại danh sách tệp sau khi thêm mục mới.
 catalog=BUNDLE/'02_DANH_SACH_TOAN_BO_TEP.csv'
 with catalog.open(encoding='utf-8-sig',newline='') as stream:
     old_rows=list(csv.reader(stream));header=old_rows[0];old={r[0]:r for r in old_rows[1:]}

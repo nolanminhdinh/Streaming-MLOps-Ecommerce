@@ -44,9 +44,9 @@ class TestLoadTestRunner(unittest.TestCase):
 
     def setUp(self):
         self.runner = LoadTestRunner()
-        # Unit benchmark must not change behavior when a local API happens to be running.
+        # Test không được đổi kết quả khi trên máy tình cờ có API đang chạy.
         self.runner.is_live_server = False
-        # Unit benchmarks must not replace the persisted runtime load report.
+        # Test không được ghi đè báo cáo tải thật đã lưu.
         from unittest import mock
         export = mock.patch.object(self.runner, "_export_results")
         export.start()
@@ -74,14 +74,14 @@ class TestLoadTestRunner(unittest.TestCase):
 class TestPowerBIExport(unittest.TestCase):
 
     def test_export_powerbi_csv_files(self):
-        """CSV serialization with warehouse query fixtures, independent of live services."""
+        """Ghi CSV từ dữ liệu truy vấn giả lập, không phụ thuộc dịch vụ thật."""
         import csv
         import tempfile
         from unittest import mock
         from powerbi.export_powerbi_dataset import DATASETS
 
         fixture = {filename: [] for filename in DATASETS}
-        # CSV-only warehouse is valid: financial tables stay empty.
+        # Kho chỉ có dữ liệu CSV lịch sử vẫn hợp lệ: các bảng tài chính để trống.
         fixture["Historical_Demand_Daily.csv"] = [{
             "date_key": 20260702, "order_date": "2026-07-02", "sku": "A", "product_name": "A",
             "platform": "shopee", "units_sold": 7, "data_origin": "public_anonymized_historical_csv", "source_dataset": "file-a",

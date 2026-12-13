@@ -1,17 +1,15 @@
-"""
-data_validation.py
-------------------
-Kiểm định chất lượng dữ liệu (Data Quality & Validation) trước khi nạp vào Star Schema.
+"""Bước kiểm định chất lượng dữ liệu: quyết định dòng nào được vào kho, dòng nào bị cách ly.
 
-Bổ sung theo yêu cầu kiến trúc (khuyết điểm đã ghi nhận trong warehouse/etl/README.md):
-  1. Kiểm tra tính toàn vẹn Schema (Schema Compliance).
-  2. Kiểm tra giá trị bắt buộc (Null/Missing Checks trên khóa chính & ngoại).
-  3. Kiểm tra miền giá trị hợp lệ (Domain & Range Checks: quantity > 0, price >= 0).
-  4. Kiểm tra tính logic thời gian (Chronological Order: create <= pay <= ship <= complete).
-  5. Phát hiện ngoại lai và cách ly bản ghi lỗi (Quarantine / Error Breakdown).
-  6. Xuất báo cáo Data Quality Scorecard.
-
-Tuần 3: Tầng Kiểm định Dữ liệu của pipeline ETL.
+Chạy sau khi đã đưa đơn hai sàn về cùng cấu trúc (transform.unify_schema). Mỗi dòng được kiểm:
+  1. Đủ cột bắt buộc (mã đơn, sàn, SKU, thời gian tạo, trạng thái) và có giá trị.
+  2. Chuỗi không dài quá độ dài cột trong kho.
+  3. Giá trị hợp lệ: sàn là shopee/tiktok, trạng thái thuộc danh sách đã biết, số lượng là số nguyên
+     từ 1 đến 100, tiền không âm và không quá 1 tỷ, khối lượng hợp lý.
+  4. Thứ tự thời gian hợp lý: thanh toán không trước tạo đơn, gửi hàng không trước thanh toán
+     (trừ đơn COD), hoàn tất không trước gửi hàng, hủy không trước tạo đơn.
+  5. Cộng thêm các lỗi hợp đồng dữ liệu (contracts.py) và lỗi kiểu đã phát hiện khi chuẩn hóa.
+Dòng có ít nhất một lỗi bị đưa vào khu cách ly kèm danh sách mã lỗi (ví dụ "NON_POSITIVE_QUANTITY").
+Kết quả còn có một bản báo cáo tóm tắt: số dòng đạt, số dòng lỗi, số lần gặp mỗi loại lỗi.
 """
 
 import logging
@@ -27,7 +25,7 @@ logger = logging.getLogger("etl.validation")
 
 @dataclass
 class ValidationReport:
-    """Báo cáo tóm tắt chất lượng dữ liệu."""
+    """Báo cáo tóm tắt của một lần kiểm định: tổng số dòng, số dòng đạt / bị cách ly, tỷ lệ đạt, đếm theo mã lỗi."""
     total_records: int = 0
     valid_records: int = 0
     invalid_records: int = 0
@@ -54,7 +52,11 @@ class ValidationReport:
 
 
 class DataValidator:
-    """Lớp kiểm định dữ liệu cho tập DataFrame đã qua unify_schema / clean_data."""
+    """Bộ kiểm định cho bảng đơn hàng đã được chuẩn hóa (sau unify_schema / clean_data).
+
+    max_reasonable_quantity: số lượng lớn nhất được coi là hợp lý trong một dòng (mặc định 100).
+    max_reasonable_amount: số tiền lớn nhất được coi là hợp lý (mặc định 1 tỷ đồng).
+    """
 
     # Các cột bắt buộc không được NULL
     REQUIRED_COLUMNS = ["order_id", "platform", "sku", "create_time", "order_status"]
@@ -62,7 +64,7 @@ class DataValidator:
     # Danh sách sàn hợp lệ
     VALID_PLATFORMS = {"shopee", "tiktok"}
 
-    # Danh sách trạng thái hợp lệ
+    # Danh sách trạng thái hợp lệ (gộp trạng thái của cả Shopee và TikTok)
     VALID_STATUSES = {
         "UNPAID", "READY_TO_SHIP", "SHIPPED", "COMPLETED", "CANCELLED",
         "IN_CANCEL", "TO_RETURN", "AWAITING_SHIPMENT", "AWAITING_COLLECTION",
@@ -79,14 +81,11 @@ class DataValidator:
         self.max_amount = max_reasonable_amount
 
     def validate(self, df: pd.DataFrame) -> Tuple[pd.DataFrame, pd.DataFrame, ValidationReport]:
-        """
-        Thực hiện kiểm định toàn diện trên DataFrame.
+        """Kiểm định mọi dòng; trả về (dòng đạt, dòng bị cách ly, báo cáo).
 
-        Returns:
-            Tuple[clean_df, quarantine_df, report]:
-              - clean_df: các bản ghi đạt chuẩn sẵn sàng nạp vào Fact_Orders.
-              - quarantine_df: các bản ghi không hợp lệ kèm cột 'rejection_reasons'.
-              - report: đối tượng ValidationReport ghi lại số liệu thống kê.
+        - Dòng đạt: sẵn sàng nạp vào Fact_Orders.
+        - Dòng bị cách ly: có thêm cột rejection_reasons, các mã lỗi nối bằng dấu "; ".
+        - Báo cáo: đối tượng ValidationReport.
         """
         report = ValidationReport(total_records=len(df))
 
@@ -97,14 +96,14 @@ class DataValidator:
         df_check = df.copy()
         errors_per_row: List[List[str]] = [[] for _ in range(len(df_check))]
 
-        # 1. Kiểm tra Schema
+        # 1. Thiếu hẳn cột bắt buộc thì thêm cột rỗng, để bước dưới gắn lỗi MISSING_... cho từng dòng.
         missing_cols = [c for c in self.REQUIRED_COLUMNS if c not in df_check.columns]
         if missing_cols:
             report.warnings.append(f"Thiếu các cột bắt buộc trong schema: {missing_cols}")
             for col in missing_cols:
                 df_check[col] = None
 
-        # Vectorized pre-parsing for timestamps to avoid calling pd.to_datetime per row
+        # Đọc các cột thời gian một lần cho cả bảng (nhanh hơn đọc từng dòng); giá trị không đọc được thành NaT.
         ts_cols = ["create_time", "pay_time", "shipped_time", "completed_time", "cancel_time"]
         for c in ts_cols:
             if c in df_check.columns:
@@ -112,23 +111,24 @@ class DataValidator:
 
         records = df_check.to_dict(orient="records")
 
-        # 2. Kiểm tra từng bản ghi
+        # 2. Kiểm tra từng dòng, gom mọi lỗi của dòng đó vào một danh sách.
         for idx, row in enumerate(records):
             row_errors = errors_per_row[idx]
             contract_errors = row.get("contract_errors")
             if isinstance(contract_errors, list):
                 row_errors.extend(contract_errors)
+            # Lỗi kiểu đã được bước chuẩn hóa đánh dấu bằng các cột _invalid_<tên cột>.
             for column in ("discounted_price", "voucher_total", "source_updated_at", "pay_time", "shipped_time", "completed_time", "cancel_time"):
                 if row.get("_invalid_" + column, False):
                     row_errors.append("INVALID_" + column.upper() + "_TYPE")
 
-            # Null checks
+            # Cột bắt buộc không được rỗng.
             for col in self.REQUIRED_COLUMNS:
                 val = row.get(col)
                 if pd.isna(val) or str(val).strip() == "":
                     row_errors.append(f"MISSING_{col.upper()}")
 
-            # Platform domain check
+            # Độ dài tối đa của từng cột chuỗi (khớp với khai báo cột trong kho).
             for field, limit in (("order_id", 50), ("sku", 50), ("source_line_id", 128),
                                  ("product_name", 500), ("category", 100), ("shop_id", 50), ("shop_name", 255),
                                  ("state", 100), ("city", 100), ("district", 100), ("country", 10),
@@ -136,16 +136,17 @@ class DataValidator:
                 value = row.get(field)
                 if value is not None and pd.notna(value) and len(str(value)) > limit:
                     row_errors.append(f"TOO_LONG_{field.upper()}")
+            # Sàn phải là shopee hoặc tiktok.
             plat = str(row.get("platform", "")).lower()
             if plat not in self.VALID_PLATFORMS:
                 row_errors.append("INVALID_PLATFORM")
 
-            # Status domain check
+            # Trạng thái đơn phải thuộc danh sách đã biết.
             status = str(row.get("order_status", "")).upper()
             if status not in self.VALID_STATUSES:
                 row_errors.append("INVALID_ORDER_STATUS")
 
-            # Quantity check (> 0 và <= max_qty)
+            # Số lượng phải là số nguyên, lớn hơn 0 và không quá max_qty.
             qty = row.get("quantity")
             try:
                 qty_val = float(qty)
@@ -158,7 +159,7 @@ class DataValidator:
             except (ValueError, TypeError):
                 row_errors.append("INVALID_QUANTITY_TYPE")
 
-            # Price & Amount checks (không âm, không vượt trần phi lý)
+            # Các cột tiền: không âm, không vượt trần; riêng giá sau giảm được phép bỏ trống.
             for amount_col in ["original_price", "discounted_price", "subtotal", "buyer_total_amount", "seller_discount",
                                "platform_discount", "voucher_total", "commission_fee", "service_fee",
                                "transaction_fee", "shipping_fee", "original_shipping", "tax_amount"]:
@@ -175,6 +176,7 @@ class DataValidator:
                     except (ValueError, TypeError):
                         row_errors.append(f"INVALID_{amount_col.upper()}_TYPE")
 
+            # Khối lượng (nếu có) phải là số hữu hạn, từ 0 đến dưới 100.000 kg.
             weight = row.get("weight_kg")
             if weight is not None and pd.notna(weight):
                 try:
@@ -184,7 +186,7 @@ class DataValidator:
                 except (ValueError, TypeError):
                     row_errors.append("INVALID_WEIGHT_KG")
 
-            # Chronological Order checks
+            # Thứ tự các mốc thời gian.
             c_time = row.get("create_time")
             p_time = row.get("pay_time")
             s_time = row.get("shipped_time")
@@ -197,6 +199,7 @@ class DataValidator:
                 if pd.notna(p_time) and p_time < c_time:
                     row_errors.append("PAY_TIME_BEFORE_CREATE_TIME")
                 if pd.notna(s_time) and pd.notna(p_time) and s_time < p_time:
+                    # Đơn COD trả tiền khi nhận hàng, nên gửi hàng trước "thanh toán" là bình thường.
                     is_cod = str(row.get("is_cod", "false")).lower() in ("true", "1", "t")
                     if not is_cod:
                         row_errors.append("SHIP_TIME_BEFORE_PAY_TIME")
@@ -205,7 +208,7 @@ class DataValidator:
                 if pd.notna(can_time) and can_time < c_time:
                     row_errors.append("CANCEL_TIME_BEFORE_CREATE_TIME")
 
-        # 3. Phân tách Clean vs Quarantine
+        # 3. Tách dòng đạt và dòng bị cách ly.
         df_check["rejection_reasons"] = errors_per_row
         is_valid_mask = np.array([len(errs) == 0 for errs in errors_per_row], dtype=bool)
 
@@ -213,12 +216,12 @@ class DataValidator:
         quarantine_df = df_check[~is_valid_mask].copy()
         quarantine_df["rejection_reasons"] = quarantine_df["rejection_reasons"].apply(lambda errs: "; ".join(errs))
 
-        # 4. Thống kê kết quả
+        # 4. Lập báo cáo tóm tắt.
         report.valid_records = len(clean_df)
         report.invalid_records = len(quarantine_df)
         report.pass_rate = report.valid_records / report.total_records if report.total_records > 0 else 0.0
 
-        # Đếm chi tiết lỗi
+        # Đếm số lần xuất hiện của từng mã lỗi.
         error_map: Dict[str, int] = {}
         for err_list in errors_per_row:
             for err in err_list:

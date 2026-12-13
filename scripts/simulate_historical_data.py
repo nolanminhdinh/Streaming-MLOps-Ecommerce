@@ -46,7 +46,7 @@ def generate_historical_orders(
     seed: int = 42,
     order_prefix: str = "",
 ) -> pd.DataFrame:
-    """Sample SKU demand, then generate events in timestamp order (business time)."""
+    """Lấy mẫu nhu cầu từng SKU trước, rồi sinh sự kiện theo đúng thứ tự thời gian (giờ nghiệp vụ)."""
     if days < 0:
         raise ValueError("days must be nonnegative")
     end = local_time(end_date or datetime.now(timezone.utc))

@@ -1,8 +1,8 @@
-"""Confirm a fully ingested Vietnam business day for forecast scoring.
+"""Xác nhận thủ công một ngày nghiệp vụ (giờ Việt Nam) đã nạp đủ dữ liệu, để dùng cho huấn luyện và chấm dự báo.
 
-Run only after reconciling all expected input records for that day. No inference
-of completeness is made from the mere presence of orders or passing ETL batches.
-Historical CSVs require one confirmation per source fingerprint and day.
+Chỉ chạy sau khi đã đối soát đủ bản ghi của ngày đó. Có đơn hoặc ETL chạy thành công không tự nghĩa là đủ.
+Worker tự xác nhận các ngày bình thường; script này dành cho ngày bị giữ lại (khối lượng thấp bất thường).
+Dữ liệu CSV lịch sử cần xác nhận riêng cho từng tệp (dấu vân tay) và từng ngày.
 """
 
 import argparse

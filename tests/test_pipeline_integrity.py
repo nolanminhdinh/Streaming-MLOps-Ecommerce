@@ -1,4 +1,4 @@
-"""Failures and provenance must survive across pipeline boundaries."""
+"""Lỗi và thông tin nguồn gốc dữ liệu phải được giữ nguyên khi đi qua các tầng của pipeline."""
 
 import json
 from datetime import date

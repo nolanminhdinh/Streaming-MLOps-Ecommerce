@@ -1,3 +1,5 @@
+// Trang Tổng quan (#/tong-quan): doanh thu, đơn, tỷ lệ hủy theo kỳ và sàn, so với kỳ trước; doanh thu đổi vì đâu
+// (phân rã theo số đơn, tỷ lệ giữ đơn, giá trị đơn) và các việc cần chú ý. API: /api/overview.
 import { api, card, day, empty, fill, h, money, num, pct, productHref, segmented, skeleton, stamp, ticker } from './core.js';
 import { bars, bridge, columns, diverging, heatmap, split } from './charts.js';
 import { SERIES, change, readScope, scopeBar, scopeQuery, timeline, view } from './period.js';

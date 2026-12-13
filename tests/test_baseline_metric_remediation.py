@@ -1,4 +1,4 @@
-"""Forecast-origin regressions and undefined percentage-metric contracts."""
+"""Kiểm tra quy ước "dòng ngày t dự báo ngày t+1" của baseline, và WAPE/bias trả None khi tổng thực tế bằng 0."""
 from datetime import date
 import json
 import sys
@@ -32,7 +32,7 @@ def daily_series():
 def test_forecast_next_day_uses_correct_observed_dates(cls, expected):
     daily = daily_series()
     features = TimeSeriesFeatureExtractor().extract_features(daily)
-    row = features.iloc[[40]]  # origin Feb 10; target Feb 11
+    row = features.iloc[[40]]  # ngày gốc 10/02; ngày được dự báo 11/02
     assert cls().predict(row)[0] == pytest.approx(expected)
     history = daily.iloc[:41].to_dict(orient="records")
     online = pd.DataFrame([build_feature_row(history, date(2026, 2, 10))])
@@ -99,7 +99,7 @@ def test_pooled_wape_includes_errors_from_zero_actual_fold():
     folds = [calculate_all_metrics([0], [4]), calculate_all_metrics([10], [10])]
     combined = aggregate_fold_metrics(folds, [0, 10], [4, 10])
     assert combined["wape"] == 40
-    assert combined["mean_fold_wape"] == 0  # explicitly diagnostic, not score for selection
+    assert combined["mean_fold_wape"] == 0  # chỉ để tham khảo, không dùng để chọn mô hình
     assert combined["defined_wape_folds"] == 1
     assert combined["undefined_wape_folds"] == 1
 

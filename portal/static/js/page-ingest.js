@@ -1,3 +1,7 @@
+// Trang Nạp dữ liệu (#/nap-du-lieu), ba cách đưa dữ liệu vào pipeline (đều qua Kafka):
+//   - Tải tệp lên: xem trước -> ghép cột -> chạy thử bằng mã ETL -> gửi -> theo dõi lô;
+//   - Lấy từ API: tạo kết nối kéo định kỳ;
+//   - Nhận từ hệ thống ngoài: khóa API và ví dụ lệnh curl gửi vào /api/v1/ingest.
 import { $, action, api, ago, card, copy, day, dialog, empty, fill, h, head, money, num, platformName, stamp, stat, table, tabs, tag, ticker, toast } from './core.js';
 
 const TABS = [['tep', 'Tải tệp lên'], ['api', 'Lấy từ API'], ['day', 'Nhận từ hệ thống ngoài']];

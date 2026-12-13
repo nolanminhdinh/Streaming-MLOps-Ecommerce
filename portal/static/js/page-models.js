@@ -1,3 +1,5 @@
+// Trang Mô hình AI (#/mo-hinh), bốn tab: mô hình đang phục vụ và sai số thực tế; thí nghiệm và phiên bản
+// (triển khai có cổng chất lượng); huấn luyện thử và kiểm tra drift; thử dự báo một SKU. API: /api/models*, /api/jobs*.
 import { action, ago, algorithmName, api, card, clock, day, dec, dialog, empty, fill, h, head, num, pct, productHref, seconds, segmented, skeleton, stamp, stat, strip, table, tabs, tag, ticker, toast } from './core.js';
 import { columns, lines } from './charts.js';
 import { productPicker } from './picker.js';

@@ -1,3 +1,4 @@
+"""Sinh sơ đồ luồng pipeline và sơ đồ đặc trưng (SVG) từ mã Mermaid; gửi tới mermaid.ink để vẽ nên cần Internet."""
 import base64
 import json
 import urllib.request

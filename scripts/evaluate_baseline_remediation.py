@@ -1,9 +1,7 @@
-"""Offline, auditable baseline comparison without changing deployment artifacts.
+"""So sánh baseline cũ và baseline đã sửa (offline, kiểm lại được), không đổi tệp triển khai.
 
-Reads the existing daily/feature snapshots, adds lag_6 IN MEMORY, compares the
-legacy and corrected baselines on identical folds, selects on development folds,
-and evaluates the selected baseline on a final 14-day holdout. Coverage and source
-licensing still require external confirmation; this is not production approval.
+Đọc bảng đặc trưng sẵn có, thêm lag_6 trong bộ nhớ, so hai bản trên cùng các fold, chọn trên các fold phát triển,
+rồi đánh giá bản được chọn trên 14 ngày giữ lại cuối cùng. Kết quả chưa phải phê duyệt đưa vào phục vụ.
 """
 from __future__ import annotations
 
@@ -102,7 +100,7 @@ def main():
         raise ValueError("Cannot reconstruct lag_6 for every scored feature row.")
     frame["target_date"] = pd.to_datetime(frame.date).dt.date + pd.Timedelta(days=1)
     columns = get_feature_columns(frame)
-    # Historical before/after on exactly the original three test windows.
+    # Trước/sau trên đúng ba cửa sổ kiểm tra ban đầu.
     legacy = {"naive_legacy": NaiveModel(alignment_version=1),
               "seasonal_naive_legacy": SeasonalNaiveModel(alignment_version=1),
               "moving_average_legacy": MovingAverageModel(alignment_version=1)}

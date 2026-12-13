@@ -1,14 +1,13 @@
-"""Import anonymized Shopee/TikTok order-line history for demand forecasting.
+"""Nạp lịch sử dòng đơn Shopee/TikTok đã ẩn danh (tệp CSV) để dùng cho dự báo nhu cầu.
 
-The CSV exports are read through a strict column allowlist. Customer identifiers,
-contact details, addresses, tracking numbers, and raw payloads are never loaded.
-Rows are stored at source-line grain in Fact_Historical_Order_Lines because the
-anonymized order IDs are not unique enough for the operational Fact_Orders key.
+Chỉ đọc các cột nằm trong danh sách cho phép; không bao giờ nạp mã khách hàng, thông tin liên lạc, địa chỉ,
+mã vận đơn hay dữ liệu gốc. Mỗi dòng nguồn là một dòng trong Fact_Historical_Order_Lines, vì mã đơn đã ẩn danh
+có thể trùng nên không dùng được làm khóa của Fact_Orders.
 
-Preview without database writes:
+Xem trước, không ghi vào cơ sở dữ liệu:
   python scripts/import_public_historical_orders.py --shopee-csv <path> --tiktok-csv <path>
 
-Load after applying warehouse DDL:
+Nạp thật (sau khi đã tạo bảng kho):
   python scripts/import_public_historical_orders.py --shopee-csv <path> --tiktok-csv <path> --load-db
 """
 
@@ -132,8 +131,8 @@ def _normalize_file(path: Path, platform: str) -> tuple[list[dict[str, Any]], di
             product_name = sku
         normalized.append({
             "source_dataset": source_dataset,
-            # Row position remains stable for an unchanged source file. It also
-            # separates conflicting/reused anonymized pkId and order IDs.
+            # Vị trí dòng không đổi khi tệp nguồn không đổi, nên dùng làm mã dòng; cách này cũng tách được
+            # các dòng có pkId hay mã đơn ẩn danh bị dùng lại.
             "source_record_id": f"row:{int(row_index)}",
             "data_origin": DATA_ORIGIN,
             "source_order_id": order_id,
@@ -178,8 +177,7 @@ def import_orders(shopee_csv: Path, tiktok_csv: Path, load_db: bool = False) -> 
     rows = shopee_rows + tiktok_rows
 
     if load_db and rows:
-        # Keep the read-only preview usable in lightweight environments where
-        # database dependencies are intentionally not installed.
+        # Cho phép xem trước ở môi trường không cài thư viện cơ sở dữ liệu.
         from sqlalchemy import text
         from warehouse.etl.load import get_engine
 

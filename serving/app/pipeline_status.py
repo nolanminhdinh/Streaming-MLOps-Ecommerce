@@ -1,4 +1,8 @@
-"""Read worker telemetry without mistaking an idle pipeline for stale ingestion."""
+"""Đọc tệp trạng thái mà pipeline-worker ghi (data/pipeline/status.json) để báo lên API và Prometheus.
+
+Pipeline đang rảnh (không có đơn mới) vẫn được coi là khỏe, miễn là worker còn ghi nhịp tim
+(heartbeat) đều đặn; chỉ khi nhịp tim quá cũ mới coi là có vấn đề.
+"""
 import json
 import math
 import time
@@ -6,12 +10,16 @@ from pathlib import Path
 
 
 def finite(value):
+    # Trả số thực nếu là số hữu hạn, ngược lại trả None (bỏ qua bool, NaN, vô cực, chuỗi).
     if isinstance(value,bool) or not isinstance(value,(int,float)) or not math.isfinite(value):
         return None
     return float(value)
 
 
 def read_pipeline_status(path, *, now=None, max_heartbeat_age=180):
+    # Đọc tệp trạng thái và tính các chỉ số: tuổi nhịp tim, số tệp chờ, độ trễ p95, bất thường khối lượng.
+    # "ready" = worker báo healthy và nhịp tim mới hơn max_heartbeat_age giây (không ở tương lai quá 5 giây).
+    # Tệp hỏng hoặc chưa có thì trả trạng thái "unavailable".
     now=time.time() if now is None else now
     try:
         state=json.loads(Path(path).read_text(encoding="utf-8"))

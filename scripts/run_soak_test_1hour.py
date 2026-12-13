@@ -27,7 +27,7 @@ import tracemalloc
 from datetime import datetime, timezone
 from typing import Optional
 
-# UTF-8 stdout on Windows
+# In tiếng Việt ra console Windows bằng UTF-8
 if sys.platform == "win32":
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
     try:
@@ -141,7 +141,7 @@ class SoakTestOrchestrator:
             try:
                 now = datetime.now(timezone.utc)
                 if self.fast_mode:
-                    # In fast mode, push batches rapidly
+                    # Chế độ nhanh: gửi các lô liên tiếp không nghỉ
                     n_events = int(self.base_rate * 5)
                     for _ in range(n_events):
                         evt = sim.generate_event(now)

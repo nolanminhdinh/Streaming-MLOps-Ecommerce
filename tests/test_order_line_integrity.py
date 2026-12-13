@@ -1,3 +1,4 @@
+"""Kiểm tra toàn vẹn theo dòng hàng: đơn nhiều dòng chạy lại không mất/trùng, cách ly dòng lỗi, xung đột mã đơn (ORDER_IDENTITY_CONFLICT)."""
 import io
 import json
 from unittest.mock import Mock

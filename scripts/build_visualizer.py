@@ -1,3 +1,4 @@
+"""Gộp 4 sơ đồ kiến trúc SVG trong docs/00-architecture-overview/ thành một trang HTML xem được offline (có tab chuyển sơ đồ)."""
 import os
 import re
 
@@ -20,14 +21,14 @@ for filepath, tab_id, viewer_id, idx in svg_files:
     with open(filepath, "r", encoding="utf-8") as f:
         content = f.read()
 
-    # Scope IDs and CSS selectors
+    # Đổi tên id và bộ chọn CSS trong từng SVG để các sơ đồ không đè kiểu lên nhau
     content = content.replace('id="mermaid-svg"', f'id="mermaid-svg-{idx}"')
     content = content.replace('#mermaid-svg', f'#mermaid-svg-{idx}')
     
-    # Remove external font-awesome import
+    # Bỏ dòng nạp font-awesome từ Internet (trang phải chạy offline)
     content = re.sub(r'<style xmlns="http://www.w3.org/1999/xhtml">@import url\("[^"]+"\);</style>', '', content)
     
-    # Replace style="max-width: ...;" with style="max-width: none; overflow: visible;"
+    # Đổi style="max-width: ...;" thành style="max-width: none; overflow: visible;" để sơ đồ không bị thu nhỏ
     content = re.sub(r'style="max-width:[^"]*"', 'style="max-width: none !important; overflow: visible !important;"', content)
     
     inlined_svgs[tab_id] = content

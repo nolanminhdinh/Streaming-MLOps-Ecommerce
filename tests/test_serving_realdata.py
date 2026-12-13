@@ -155,7 +155,7 @@ class TestServingWithWarehouseHistory(unittest.TestCase):
             mock.patch.object(model_loader, "DATA_DIR", data_dir),
             mock.patch.dict(os.environ, {
                 "FEATURE_SPEC_PATH": os.path.join(data_dir, "feature_spec.json"),
-                # The test explicitly exercises the local artifact fallback, independent of .env.
+                # Test cố ý dùng tệp mô hình cục bộ (không qua Registry), không phụ thuộc .env.
                 "MLFLOW_TRACKING_URI": "",
             }),
         ]

@@ -16,7 +16,7 @@ import time
 from datetime import datetime, timezone
 from dataclasses import asdict
 
-# Ensure UTF-8 output on Windows
+# In tiếng Việt ra console Windows bằng UTF-8
 if sys.platform == "win32":
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
     try:
@@ -24,7 +24,7 @@ if sys.platform == "win32":
     except Exception:
         pass
 
-# Add project root to sys.path
+# Thêm thư mục gốc dự án vào đường dẫn import
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, BASE_DIR)
 

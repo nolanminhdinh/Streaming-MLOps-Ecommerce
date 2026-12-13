@@ -1,3 +1,6 @@
+// Điểm vào của giao diện cổng điều hành (ứng dụng một trang, không cần Internet).
+// Đọc địa chỉ sau dấu # (ví dụ #/mo-hinh/thu-nghiem) để chọn trang cần vẽ, dựng menu bên trái,
+// và cứ 20 giây kiểm tra trạng thái các dịch vụ (/api/services) để cập nhật ô trạng thái và số cạnh tên trang.
 import { $, api, dialog, fill, h, hideTipOnScroll, num, seconds, skeleton, table, tag, ticker, toast } from './core.js';
 import { hideTip } from './charts.js';
 import overview from './page-overview.js';
@@ -11,6 +14,7 @@ import powerbi from './page-powerbi.js';
 import { finder } from './finder.js';
 
 const icon = (...paths) => () => h('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, paths.map((d) => h('path', { d })));
+// Danh sách trang: id là đường dẫn sau #/, render là hàm vẽ trang (mỗi trang một tệp page-*.js).
 const PAGES = [
   { id: 'tong-quan', name: 'Tổng quan', group: 'Kinh doanh', render: overview, icon: icon('M4 20V10M10 20V4M16 20v-7M21 20H3') },
   { id: 'san-pham', name: 'Sản phẩm', group: 'Kinh doanh', render: product, icon: icon('M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8') },
@@ -27,6 +31,7 @@ let leaving = null;
 const decode = (part) => { try { return decodeURIComponent(part); } catch { return part; } };
 
 let current = null, badges = {};
+// Vẽ menu bên trái theo nhóm, đánh dấu trang đang xem và số cần chú ý (badge).
 function drawNav() {
   const groups = [...new Set(PAGES.map((p) => p.group))];
   fill($('#nav'), groups.map((group) => h('div', { role: 'group', 'aria-label': group }, h('span', { class: 'group', 'aria-hidden': 'true' }, group),
@@ -34,6 +39,8 @@ function drawNav() {
       badges[p.id] > 0 && h('b', { class: 'badge', title: `${num(badges[p.id])} ${p.badge}` }, num(badges[p.id]), h('span', { class: 'sr' }, ' ' + p.badge)))))));
 }
 
+// Đổi trang theo địa chỉ: hủy các việc lặp của trang cũ, đóng hộp thoại, rồi gọi hàm vẽ trang mới.
+// Địa chỉ dạng #/<trang>/<mục con>/<chi tiết>?<bộ lọc>.
 async function route() {
   const [path, search = ''] = location.hash.replace(/^#\/?/, '').split('?');
   const [id, sub, detail] = path.split('/').map(decode);
@@ -56,6 +63,7 @@ async function route() {
 }
 
 let services = null;
+// Hỏi trạng thái dịch vụ, cập nhật ô trạng thái ở góc trên và số cạnh tên trang.
 async function checkHealth() {
   const button = $('#health');
   try {

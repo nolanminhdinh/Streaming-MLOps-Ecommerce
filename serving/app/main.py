@@ -1,8 +1,8 @@
 """
 main.py — FastAPI Model Serving & Quản trị tồn kho
 ---------------------------------------------------
-Cung cấp REST API dự báo nhu cầu và cảnh báo nhập hàng thông minh:
-  - Tải Champion Model từ MLflow Model Registry / artifact cục bộ (In-Memory Cache).
+Dịch vụ dự báo (service `fastapi`, cổng 8000): REST API dự báo nhu cầu và cảnh báo nhập hàng.
+  - Khi khởi động, nạp mô hình đang phục vụ từ MLflow Model Registry hoặc tệp cục bộ, giữ trong bộ nhớ.
   - Endpoint POST /predict/demand: Dự báo sản lượng theo SKU và khoảng ngày (y_hat >= 0),
     dựng đặc trưng từ lịch sử nhu cầu thật trong Data Warehouse.
   - Endpoint POST /predict/batch: Dự báo sản lượng hàng loạt cho nhiều SKU.
@@ -76,6 +76,8 @@ except ImportError:
     HAS_FASTAPI = False
     logger.warning("FastAPI chưa được cài đặt trong môi trường hiện tại. Chạy ở chế độ logic core.")
 
+    # Các lớp thay thế tối giản khi máy không cài FastAPI: cho phép import và gọi thẳng các hàm
+    # xử lý trong kiểm thử, không chạy được máy chủ web.
     class FastAPI:  # type: ignore
         def __init__(self, *args: Any, **kwargs: Any):
             self.title = kwargs.get("title", "")

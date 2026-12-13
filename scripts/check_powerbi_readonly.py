@@ -1,7 +1,7 @@
-"""Audit actual Power BI export queries with existing views in a read-only transaction.
+"""Kiểm tra các truy vấn xuất dữ liệu cho Power BI trên các view hiện có, trong một giao dịch chỉ đọc.
 
-Writes fresh CSVs only into a separate local audit folder. Does not install views,
-change warehouse facts or coverage, or replace powerbi/data and the PBIX report.
+Chỉ ghi CSV mới vào một thư mục kiểm tra riêng. Không cài view, không đổi dữ liệu kho hay xác nhận ngày,
+không thay powerbi/data hay báo cáo Power BI.
 """
 import argparse
 from collections import Counter

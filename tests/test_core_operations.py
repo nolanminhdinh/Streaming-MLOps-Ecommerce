@@ -1,4 +1,4 @@
-"""Failure contracts for the core pipeline without NiFi or live services."""
+"""Kiểm tra pipeline lõi xử lý lỗi đúng cách (không cần NiFi hay dịch vụ thật)."""
 import json
 from types import SimpleNamespace
 from unittest import mock

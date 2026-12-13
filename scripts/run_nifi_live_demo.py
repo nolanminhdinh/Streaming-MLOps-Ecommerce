@@ -1,8 +1,7 @@
-"""Visible NiFi traffic plus the real Kafka/Parquet/warehouse/inventory path.
+"""Demo NiFi (ngoài phạm vi nghiệm thu): cho thấy bản tin đi qua NiFi song song với đường Kafka/Parquet/kho thật.
 
-Emits 64 order events slowly so the canvas counters can be watched. Leaves
-labelled test records for inspection and verifies NiFi JSON separately from
-the Python consumer's Parquet. Does not train or change the deployed model.
+Gửi chậm 64 đơn để kịp nhìn bộ đếm trên giao diện NiFi. Giữ lại dữ liệu thử có nhãn; kiểm tra JSON của NiFi
+tách riêng với Parquet của consumer Python. Không huấn luyện hay đổi mô hình đang phục vụ.
 """
 import json
 import argparse
@@ -80,8 +79,7 @@ def verify(streaming, before):
         result.update(nifi_after=snapshot(), nifi_json_objects=names, nifi_by_platform=counts)
         assert counts == {"shopee": 32, "tiktok": 32}, counts
         result["ready"] = http("/ready")
-        # Repository cache has a 60-second TTL; wait for a fresh snapshot instead
-        # of treating a documented cache window as lost inventory data.
+        # Bộ nhớ đệm của serving giữ 60 giây; chờ có số mới thay vì coi khoảng chờ đó là mất dữ liệu tồn kho.
         stock_deadline = time.monotonic() + 75
         while True:
             result["inventory"] = http("/inventory/reorder-alert", {"skus": list(streaming["skus"].values())})
@@ -116,7 +114,7 @@ if __name__ == "__main__":
     parser.add_argument("--verify-run", help="Recheck a completed streaming demo without publishing more events")
     args = parser.parse_args()
     if args.verify_run:
-        # Run IDs, not paths, select saved results inside the fixed output root.
+        # Chọn kết quả đã lưu theo mã lượt chạy (không nhận đường dẫn), trong thư mục đầu ra cố định.
         if not args.verify_run.isalnum():
             parser.error("run ID must be alphanumeric")
         directory = Path("data/runtime_checks") / args.verify_run

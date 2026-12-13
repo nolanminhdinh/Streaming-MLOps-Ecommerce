@@ -1,13 +1,16 @@
-"""
-producer.py
------------
-Kafka Producer: nhận sự kiện từ ECommerceSimulator và bắn liên tục vào topic
-`ecom.orders.raw`.
+"""Bộ phát dữ liệu (Kafka producer): sinh đơn hàng giả lập liên tục và gửi vào Kafka.
 
-Cấu hình được đọc từ file `.env` ở thư mục gốc dự án (xem `.env.example`).
-Nếu không có `.env`, sẽ dùng giá trị mặc định phù hợp với docker-compose.yml.
+Đây là điểm bắt đầu của luồng dữ liệu khi chạy demo:
+  data_simulator (sinh đơn) -> producer.py -> Kafka topic `ecom.orders.raw` (đơn hàng)
+                                            -> Kafka topic `inventory.logs` (ảnh chụp tồn kho mỗi 60 giây)
+Phía sau Kafka, các consumer trong service pipeline-worker sẽ đọc và đưa dữ liệu vào kho.
 
-Hoàn thiện Tuần 2-3: tích hợp thực tế data_simulator → Kafka.
+Chạy: python ingestion/producer.py (dừng bằng Ctrl+C). Mỗi đơn được gửi xong và Kafka xác nhận
+rồi mới gửi đơn tiếp, nên tốc độ thực tế khoảng 7 đơn/giây; muốn thử tải cao hơn dùng
+scripts/peak_load_producer.py.
+
+Cấu hình đọc từ tệp `.env` ở thư mục gốc (mẫu trong `.env.example`); không có tệp thì dùng
+giá trị mặc định khớp với docker-compose.yml.
 """
 
 from datetime import datetime, timezone
@@ -22,21 +25,21 @@ from dotenv import load_dotenv
 from kafka import KafkaProducer
 from kafka.errors import KafkaError
 
-# Cho phép import data_simulator từ thư mục gốc dự án
+# Thêm thư mục gốc dự án vào đường dẫn tìm module để import được data_simulator.
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from data_simulator.data_simulator import ECommerceSimulator
 
 load_dotenv()  # đọc file .env nếu có, không lỗi nếu file không tồn tại
 
 # ─── Cấu hình ───
-# Dùng KAFKA_BOOTSTRAP_SERVERS_HOST vì producer chạy trên máy host (ngoài Docker),
-# không phải trong cùng network với container Kafka.
+# Địa chỉ Kafka nhìn từ máy thật (localhost:29092), vì producer thường chạy ngoài Docker;
+# các container bên trong Docker dùng địa chỉ khác (kafka:9092).
 KAFKA_BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS_HOST", "localhost:29092")
 TOPIC_ORDERS = os.getenv("KAFKA_TOPIC_ORDERS", "ecom.orders.raw")
 TOPIC_INVENTORY = os.getenv("KAFKA_TOPIC_INVENTORY", "inventory.logs")
 # Chu kỳ (giây) gửi ảnh chụp tồn kho của toàn bộ SKU lên topic inventory.logs.
-# Simulator giữ trạng thái tồn kho trong bộ nhớ của chính tiến trình producer, nên chỉ
-# producer mới phát được tồn kho "thật" khớp với luồng đơn hàng đã bắn đi.
+# Bộ sinh dữ liệu giữ tồn kho trong bộ nhớ của chính tiến trình này, nên chỉ producer mới gửi được
+# tồn kho khớp với các đơn nó vừa sinh ra.
 INVENTORY_SNAPSHOT_INTERVAL_SEC = float(os.getenv("INVENTORY_SNAPSHOT_INTERVAL", "60"))
 
 # ─── Logging ───
@@ -47,11 +50,12 @@ logging.basicConfig(
 )
 logger = logging.getLogger("kafka-producer")
 
-# ─── Graceful shutdown ───
+# ─── Dừng an toàn: khi nhận Ctrl+C hoặc lệnh dừng, đặt cờ để vòng lặp gửi nốt dữ liệu rồi thoát ───
 _running = True
 
 
 def _signal_handler(sig, frame):
+    """Được gọi khi nhận tín hiệu dừng: chỉ hạ cờ _running, vòng lặp chính tự kết thúc."""
     global _running
     logger.info("Nhận tín hiệu dừng (%s), đang flush và đóng producer...", sig)
     _running = False
@@ -61,20 +65,20 @@ signal.signal(signal.SIGINT, _signal_handler)
 signal.signal(signal.SIGTERM, _signal_handler)
 
 
-# ─── Kafka Producer ───
+# ─── Kết nối và gửi vào Kafka ───
 
 def build_producer(retries: int = 5, retry_delay: float = 3.0) -> KafkaProducer:
-    """Tạo KafkaProducer có retry khi Kafka chưa sẵn sàng."""
+    """Kết nối tới Kafka; nếu Kafka chưa sẵn sàng thì thử lại tối đa `retries` lần, mỗi lần cách `retry_delay` giây."""
     for attempt in range(1, retries + 1):
         try:
             producer = KafkaProducer(
                 bootstrap_servers=KAFKA_BOOTSTRAP_SERVERS,
                 value_serializer=lambda v: json.dumps(v, ensure_ascii=False).encode("utf-8"),
-                acks="all",                  # đảm bảo message được ghi vào tất cả replica
-                retries=3,                   # tự retry khi gửi lỗi tạm thời
-                linger_ms=50,                # gom batch nhỏ để tăng throughput
-                batch_size=32 * 1024,        # 32KB batch
-                compression_type="lz4",      # nén payload giảm network I/O
+                acks="all",                  # chỉ coi là gửi xong khi Kafka đã ghi bản tin vào mọi bản sao
+                retries=3,                   # lỗi mạng tạm thời thì tự gửi lại tối đa 3 lần
+                linger_ms=50,                # chờ tối đa 50 ms để gom nhiều bản tin gửi một lượt
+                batch_size=32 * 1024,        # mỗi lượt gửi tối đa 32 KB
+                compression_type="lz4",      # nén dữ liệu cho nhẹ đường truyền
             )
             logger.info("Kết nối Kafka thành công: %s", KAFKA_BOOTSTRAP_SERVERS)
             return producer
@@ -91,7 +95,11 @@ def build_producer(retries: int = 5, retry_delay: float = 3.0) -> KafkaProducer:
 
 
 def send_event(producer: KafkaProducer, event: dict, topic: str = TOPIC_ORDERS):
-    """Gửi 1 event vào Kafka topic, có callback log lỗi và routing theo key."""
+    """Gửi một bản tin vào Kafka và chờ Kafka xác nhận đã nhận (tối đa 30 giây).
+
+    Khóa (key) của bản tin là mã đơn, hoặc mã SKU với bản tin tồn kho. Kafka đưa mọi bản tin
+    cùng khóa vào cùng một phân vùng, nên các lần cập nhật của cùng một đơn giữ đúng thứ tự.
+    """
 
     def on_success(metadata):
         logger.debug(
@@ -102,7 +110,7 @@ def send_event(producer: KafkaProducer, event: dict, topic: str = TOPIC_ORDERS):
     def on_error(exc):
         logger.error("Gửi THẤT BẠI: %s", exc)
 
-    # Sử dụng order_id / sku làm message key để đảm bảo tính thứ tự trên partition
+    # Lấy khóa theo thứ tự ưu tiên: mã đơn Shopee, mã đơn TikTok, rồi tới mã SKU.
     key_str = str(
         event.get("order_sn")
         or event.get("order_id")
@@ -116,14 +124,13 @@ def send_event(producer: KafkaProducer, event: dict, topic: str = TOPIC_ORDERS):
     future = producer.send(topic, key=key_bytes, value=event)
     future.add_callback(on_success)
     future.add_errback(on_error)
-    # The simulator must not count an event as delivered when Kafka rejects it.
-    # Wait for broker acknowledgement; on failure stop rather than silently
-    # continuing with a gap in the generated stream.
+    # Chờ Kafka xác nhận rồi mới coi là đã gửi. Nếu Kafka từ chối thì báo lỗi và dừng,
+    # thay vì lặng lẽ chạy tiếp và để lại một khoảng trống trong dòng dữ liệu.
     return future.get(timeout=30)
 
 
 def send_inventory_snapshot(producer: KafkaProducer, simulator: ECommerceSimulator) -> int:
-    """Gửi ảnh chụp tồn kho (1 message / SKU, key = sku) lên topic inventory.logs."""
+    """Gửi ảnh chụp tồn kho hiện tại lên topic inventory.logs: mỗi SKU một bản tin, khóa là mã SKU."""
     rows = simulator.get_inventory_snapshot()
     for row in rows:
         send_event(producer, row, topic=TOPIC_INVENTORY)
@@ -136,7 +143,11 @@ def run_producer(
     shopee_ratio: float = 0.55,
     cancel_rate: float = 0.12,
 ):
-    """Vòng lặp chính: sinh event từ Simulator → gửi vào Kafka liên tục."""
+    """Vòng lặp chính: sinh đơn và gửi vào Kafka liên tục; cứ 60 giây gửi thêm một ảnh chụp tồn kho.
+
+    base_events_per_second: số đơn mỗi giây trước khi nhân hệ số mùa vụ; shopee_ratio: tỷ lệ đơn
+    Shopee; cancel_rate: tỷ lệ đơn bị khách hủy.
+    """
     global _running
 
     logger.info("═" * 60)
@@ -160,7 +171,7 @@ def run_producer(
     total_sent = 0
     start_time = time.time()
     try:
-        # Include the initial send in cleanup when Kafka is unavailable.
+        # Gửi một ảnh chụp tồn kho ngay khi bắt đầu; để trong khối try để vẫn đóng kết nối nếu Kafka lỗi.
         send_inventory_snapshot(producer, simulator)
         last_snapshot = time.time()
         for event in simulator.stream(base_events_per_second=base_events_per_second):
@@ -174,7 +185,7 @@ def run_producer(
                 send_inventory_snapshot(producer, simulator)
                 last_snapshot = time.time()
 
-            # Log tiến độ mỗi 100 events
+            # Cứ 100 đơn thì ghi log tiến độ một lần.
             if total_sent % 100 == 0:
                 elapsed = time.time() - start_time
                 rate = total_sent / elapsed if elapsed > 0 else 0

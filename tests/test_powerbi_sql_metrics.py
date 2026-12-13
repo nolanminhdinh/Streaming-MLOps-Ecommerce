@@ -1,7 +1,6 @@
-"""Opt-in PostgreSQL tests using session-local tables/views and rollback only.
+"""Test SQL của các chỉ số Power BI trên PostgreSQL thật, dùng bảng/view tạm của phiên và luôn hoàn tác.
 
-RUN_POWERBI_SQL_TESTS=1 runs against the configured warehouse. No fixture is
-written into public facts, dimensions, views, or their identity sequences.
+Bật bằng RUN_POWERBI_SQL_TESTS=1. Không ghi dữ liệu thử vào bảng, view hay bộ đếm khóa của schema public.
 """
 import os
 from decimal import Decimal
@@ -39,8 +38,8 @@ def sql_cohort(tmp_path):
                        (2, '2026-10-21', 2026, 10, 'Wednesday', FALSE, FALSE)""")
             conn.exec_driver_sql("INSERT INTO Dim_Shops (shop_key, shop_id, shop_name, platform) VALUES (1,'shop','shop','shopee')")
             conn.exec_driver_sql("INSERT INTO Dim_Geography (geo_key,state,region) VALUES (1,'TEST','TEST'),(2,'EMPTY','TEST')")
-            # Same order ID across channels; repeated lines in one order; missing
-            # shop; a cancelled order; and a day with a different order size.
+            # Cùng mã đơn ở hai sàn; một đơn có dòng lặp; thiếu cửa hàng; một đơn bị hủy;
+            # và một ngày có cỡ đơn khác.
             values = [
                 (1, "shared", "shopee", "a", 1, 1, 1, 100, 90, False),
                 (2, "shared", "shopee", "b", 1, 1, 2, 200, 180, False),

@@ -1,7 +1,7 @@
-"""Exploratory round two: volume calibration fitted only on prior OOF windows.
+"""Thử nghiệm vòng hai: hiệu chỉnh tổng khối lượng dự báo, hệ số chỉ học từ các cửa sổ kiểm tra trước đó.
 
-The initial experiment stays unchanged. This follow-up tests a fixed calibration
-rule rather than selecting a scale from any outer test actuals.
+Thí nghiệm ban đầu giữ nguyên. Vòng này thử một quy tắc hiệu chỉnh cố định, không chọn hệ số từ số thực tế
+của cửa sổ kiểm tra cuối (tránh nhìn trộm đáp án).
 """
 from pathlib import Path
 from datetime import datetime, timezone
@@ -62,8 +62,8 @@ def main():
     for _ in range(1000):
         sample=rng.integers(0,len(y),len(y));denom=paired_y[sample].sum()
         if denom:diff.append(100*(paired_b[sample].sum()-paired_a[sample].sum())/denom)
-    # Refit after retrospective evaluation; calibration uses only OOF predictions
-    # for the two most recent fully observed windows in the saved snapshot.
+    # Học lại sau khi đánh giá hồi cứu; hệ số hiệu chỉnh chỉ dùng dự báo ngoài mẫu (OOF) của hai cửa sổ
+    # gần nhất có đủ dữ liệu trong bảng đã lưu.
     full=SparseDemandRegressor(objective='poisson').fit_history(y,dates)
     final_factor=calibration_factor([(bank[o]['y'],bank[o]['pred']) for o in origins[-2:]])
     wrapped=VolumeCalibratedSparseModel(full,final_factor)

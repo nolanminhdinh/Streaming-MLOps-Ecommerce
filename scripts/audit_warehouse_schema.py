@@ -1,4 +1,4 @@
-"""Read-only structural/data audit before warehouse schema changes."""
+"""Kiểm tra (chỉ đọc) cấu trúc và dữ liệu kho trước khi đổi schema: số dòng, khóa trùng, dòng mồ côi..."""
 import json
 from datetime import datetime
 from pathlib import Path

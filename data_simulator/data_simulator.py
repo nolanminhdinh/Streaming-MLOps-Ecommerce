@@ -1,49 +1,50 @@
-"""
-Data_Simulator.py
-------------------
-Mô phỏng luồng phát sinh đơn hàng E-Commerce và Quản trị Tồn kho thời gian thực
-cho 1 DOANH NGHIỆP BÁN LẺ ĐA KÊNH (Single Enterprise Multi-Channel Retailer):
-  - Kênh bán hàng: Shopee Mall & TikTok Official Shop.
-  - Kho hàng trung tâm (Central Warehouse): Quản lý tồn kho thực tế (Stock on Hand).
-  - Schema tuân thủ bộ dữ liệu thực tế ``vietnam_ecommerce`` trên XomData:
-      + shopee_orders (84 cột)
-      + tiktok_orders (71 cột)
+"""Bộ sinh dữ liệu giả lập: đơn hàng Shopee/TikTok Shop và tồn kho của một doanh nghiệp bán lẻ.
 
-Hai luồng dữ liệu song hành phục vụ AI MLOps & Quản trị:
-  1. Luồng Đơn đặt hàng (Sales Orders): Khách hàng đặt mua SKU trên sàn.
-  2. Luồng Biến động Tồn kho (Inventory Movements & Snapshot):
-     - Khấu trừ tồn kho khi phát sinh đơn xuất bán (Outbound Sale).
-     - Huỷ đơn nếu kho hết hàng (Out of Stock).
-     - Tự động kích hoạt đề xuất nhập hàng (Reorder Point - ROP) & nhập kho sau Lead Time.
-     - Cảnh báo tồn kho 3 cấp độ (CRITICAL, WARNING, NORMAL) cho báo cáo quản trị.
-     - Phục vụ nạp bảng Fact_Orders và Fact_Inventory_Daily trong Data Warehouse.
+Đây là "nguồn dữ liệu" của cả hệ thống (thay cho dữ liệu thật vốn là dữ liệu bảo mật).
+Ai dùng tệp này:
+  - ingestion/producer.py và bộ phát mô phỏng trên cổng điều hành: sinh đơn theo thời gian thực
+    rồi gửi vào Kafka.
+  - data_simulator/history.py: sinh dữ liệu các ngày trong quá khứ (dùng nhu cầu ở demand.py).
 
-Các quy luật nghiệp vụ đã triển khai:
-  1. Vòng đời đơn hàng (Order Lifecycle / State Machine):
-     - Shopee:  UNPAID → READY_TO_SHIP → SHIPPED → COMPLETED  (hoặc → CANCELLED)
-     - TikTok:  UNPAID → AWAITING_SHIPMENT → SHIPPED → DELIVERED → COMPLETED
-                (hoặc → CANCELLED ở bất kỳ bước nào trước COMPLETED)
+Bối cảnh giả lập:
+  - Một doanh nghiệp bán trên hai kênh: Shopee Mall và TikTok Official Shop.
+  - Một kho trung tâm dùng chung cho cả hai kênh; mỗi đơn bán ra trừ tồn kho của SKU tương ứng.
+  - Cấu trúc cột của đơn mô phỏng theo bộ đơn hàng mẫu của từng sàn (Shopee 84 cột,
+    TikTok Shop 71 cột); ở đây chỉ giữ các cột cần cho dự báo nhu cầu và quản lý tồn kho.
 
-  2. Quy luật thời gian (Timeline Rules):
-     - create_time: thời điểm tạo đơn.
-     - pay_time = create_time + 0-30 phút (nếu không COD).
-     - shipped_time = pay_time + 1-3 ngày.
-     - completed_time = shipped_time + 2-7 ngày.
-     - cancel_time: chỉ gán nếu order bị huỷ; nằm ở bất kỳ giai đoạn nào.
+Hai loại dữ liệu sinh ra:
+  1. Đơn hàng: khách đặt mua một SKU trên một sàn.
+  2. Tồn kho: mỗi đơn trừ kho; hết hàng thì đơn bị hủy; tồn kho xuống dưới điểm đặt hàng
+     (reorder point) thì tự đặt nhập thêm và hàng về sau số ngày chờ (lead time);
+     ảnh chụp tồn kho có mức cảnh báo CRITICAL / WARNING / NORMAL.
+     Hai loại này được nạp vào bảng Fact_Orders và Fact_Inventory_Daily của kho dữ liệu.
 
-  3. Xu hướng & mùa vụ (Trend & Seasonality):
-     - Tăng trưởng dài hạn: +2% mỗi tuần (trend_multiplier).
-     - Cuối tuần (T7-CN): × 1.3 đơn.
-     - Flash sale giờ vàng (12h-13h, 20h-22h): × 2.5 đơn.
-     - Mega-sale ngày đôi (1/1, 2/2, …, 12/12): × 4.0 đơn.
+Các quy luật nghiệp vụ:
+  1. Vòng đời đơn hàng (đơn đi qua các trạng thái theo thứ tự):
+     - Shopee:  UNPAID -> READY_TO_SHIP -> SHIPPED -> COMPLETED  (hoặc -> CANCELLED)
+     - TikTok:  UNPAID -> AWAITING_SHIPMENT -> AWAITING_COLLECTION -> SHIPPED -> DELIVERED -> COMPLETED
+                (hoặc -> CANCELLED ở bất kỳ bước nào trước COMPLETED)
 
-  4. Cấu trúc phí sàn (Platform Fee Structure):
-     - Shopee: commission_fee, service_fee, transaction_fee, phí vận chuyển.
-     - TikTok: shipping_fee, platform_discount, seller_discount, tax.
+  2. Mốc thời gian của một đơn (xem _generate_timestamps):
+     - create_time: lúc tạo đơn.
+     - thanh toán = tạo đơn + 0-30 phút.
+     - gửi hàng   = thanh toán + 1-3 ngày.
+     - giao tới   = gửi hàng + 2-5 ngày; hoàn tất = giao tới + 0-3 ngày.
+     - hủy: chỉ có khi đơn bị hủy, xảy ra ở giai đoạn đơn đang đứng.
 
-  5. Dữ liệu Việt Nam thực tế:
-     - Danh mục SKU chuẩn, giá VND, trọng lượng, địa chỉ 63 tỉnh thành.
-     - Phương thức thanh toán: COD, Ví Shopee, VNPay, MoMo, ZaloPay, Thẻ tín dụng.
+  3. Số đơn mỗi giây khi phát trực tiếp (xem _seasonal_multiplier; dữ liệu lịch sử dùng demand.py):
+     - Tăng trưởng dài hạn: +2% mỗi tuần kể từ lúc bắt đầu chạy.
+     - Thứ Bảy x1.3, Chủ nhật x1.2; giờ cao điểm buổi trưa và buổi tối.
+     - Giờ vàng flash sale (12h, 20h, 21h): x2.5.
+     - Ngày sale đôi (1/1, 2/2, ..., 12/12): x4.0.
+     - Ngày nhận lương: ngày 15 x1.8; ngày 25-28 x1.6.
+
+  4. Phí sàn:
+     - Shopee: phí cố định, phí dịch vụ, phí thanh toán, phí vận chuyển.
+     - TikTok: phí vận chuyển, giảm giá của sàn, giảm giá của người bán, thuế.
+
+  5. Dữ liệu mang đặc trưng Việt Nam: giá VND, khối lượng, địa chỉ giao hàng ở nhiều tỉnh thành,
+     phương thức thanh toán COD, ví điện tử (ví Shopee, MoMo, ZaloPay), VNPay, thẻ.
 """
 
 import json
@@ -57,7 +58,7 @@ from dataclasses import dataclass, field, asdict
 from datetime import datetime, timedelta, timezone
 from enum import Enum
 
-# Đảm bảo stdout hỗ trợ UTF-8 trên Windows
+# Trên Windows, ép cửa sổ dòng lệnh in tiếng Việt theo UTF-8 để không bị lỗi font khi chạy thử.
 if sys.platform == "win32":
     os.environ.setdefault("PYTHONIOENCODING", "utf-8")
     try:
@@ -68,15 +69,17 @@ from typing import Optional
 
 
 # ─────────────────────────────────────────────────────────────
-# 1. ENUMS & CONSTANTS
+# 1. HẰNG SỐ: sàn, trạng thái đơn, danh mục sản phẩm, địa chỉ...
 # ─────────────────────────────────────────────────────────────
 
 class Platform(str, Enum):
+    """Hai sàn thương mại điện tử mà doanh nghiệp bán hàng."""
     SHOPEE = "shopee"
     TIKTOK = "tiktok"
 
 
 class ShopeeOrderStatus(str, Enum):
+    """Các trạng thái đơn trên Shopee (IN_CANCEL, TO_RETURN có trong dữ liệu sàn nhưng bộ sinh không dùng)."""
     UNPAID = "UNPAID"
     READY_TO_SHIP = "READY_TO_SHIP"
     SHIPPED = "SHIPPED"
@@ -87,16 +90,17 @@ class ShopeeOrderStatus(str, Enum):
 
 
 class TikTokOrderStatus(str, Enum):
+    """Các trạng thái đơn trên TikTok Shop."""
     UNPAID = "UNPAID"
     AWAITING_SHIPMENT = "AWAITING_SHIPMENT"
     AWAITING_COLLECTION = "AWAITING_COLLECTION"
-    SHIPPED = "SHIPPED"  # IN_TRANSIT
+    SHIPPED = "SHIPPED"  # ở cấp sản phẩm, TikTok gọi trạng thái này là IN_TRANSIT (đang vận chuyển)
     DELIVERED = "DELIVERED"
     COMPLETED = "COMPLETED"
     CANCELLED = "CANCELLED"
 
 
-# ── Vòng đời hợp lệ (State Machine Transitions) ──
+# ── Thứ tự các bước của một đơn không bị hủy; vị trí trong danh sách gọi là "stage" (0 = vừa tạo) ──
 SHOPEE_LIFECYCLE = [
     ShopeeOrderStatus.UNPAID,
     ShopeeOrderStatus.READY_TO_SHIP,
@@ -113,7 +117,7 @@ TIKTOK_LIFECYCLE = [
     TikTokOrderStatus.COMPLETED,
 ]
 
-# ── Mega-sale dates (ngày đôi) ──
+# ── Các ngày sale đôi (ngày trùng tháng) ──
 MEGA_SALE_DAYS = [(m, m) for m in range(1, 13)]  # 1/1, 2/2, ..., 12/12
 
 # ── Phương thức thanh toán ──
@@ -126,7 +130,11 @@ TIKTOK_PAYMENT_METHODS = [
     "Credit Card", "Bank Transfer",
 ]
 
-# ── Sản phẩm mẫu & Thiết lập Tồn kho Doanh nghiệp ──
+# ── Danh mục 20 sản phẩm mẫu và thông số tồn kho ban đầu ──
+# price: giá bán (VND); weight: khối lượng (kg); initial_stock: tồn kho lúc bắt đầu;
+# safety_stock: tồn kho an toàn (dưới mức này là CRITICAL); reorder_point: điểm đặt hàng
+# (dưới mức này thì đặt nhập thêm); reorder_qty: số lượng mỗi lần nhập; lead_time_days: số ngày
+# chờ hàng về; popularity_weight: độ phổ biến, SKU có số lớn hơn được mua nhiều hơn.
 PRODUCT_CATALOG = [
     {"name": "Ốp lưng iPhone 15 Pro Max silicon",          "sku": "OL-IP15PM",   "price": 59_000,   "weight": 0.05, "category": "Phụ kiện điện thoại", "initial_stock": 350, "safety_stock": 50, "reorder_point": 100, "reorder_qty": 250, "lead_time_days": 2, "popularity_weight": 12.0},
     {"name": "Áo thun nam cotton Premium Basic",            "sku": "ATN-CB-001",  "price": 129_000,  "weight": 0.2,  "category": "Thời trang nam",       "initial_stock": 250, "safety_stock": 40, "reorder_point": 80,  "reorder_qty": 180, "lead_time_days": 3, "popularity_weight": 6.5},
@@ -150,7 +158,7 @@ PRODUCT_CATALOG = [
     {"name": "Miếng dán cường lực Samsung Galaxy S24",      "sku": "CL-SS-S24",   "price": 35_000,   "weight": 0.02, "category": "Phụ kiện điện thoại", "initial_stock": 300, "safety_stock": 45, "reorder_point": 90,  "reorder_qty": 220, "lead_time_days": 2, "popularity_weight": 8.0},
 ]
 
-# ── Cấu hình Doanh nghiệp Giả lập & Gian hàng đa kênh (Mock Enterprise Configuration) ──
+# ── Thông tin doanh nghiệp giả lập: mã doanh nghiệp, kho trung tâm và gian hàng trên từng sàn ──
 ENTERPRISE_CONFIG = {
     "enterprise_id": "MOCK-CORP-VN",
     "enterprise_name": "Mock Retail Enterprise",
@@ -177,7 +185,7 @@ ENTERPRISE_CONFIG = {
     },
 }
 
-# ── Địa chỉ giao hàng (Tỉnh → Thành phố → Quận/Huyện) ──
+# ── Địa chỉ giao hàng mẫu (tỉnh -> thành phố -> quận/huyện -> phường); mỗi đơn chọn ngẫu nhiên một dòng ──
 VIETNAM_ADDRESSES = [
     {"state": "TP.HCM",     "city": "TP.HCM",     "district": "Quận 1",        "town": "Phường Bến Nghé"},
     {"state": "TP.HCM",     "city": "TP.HCM",     "district": "Quận 7",        "town": "Phường Tân Phú"},
@@ -211,7 +219,7 @@ TIKTOK_CARRIERS = [
     "BEST Express", "Viettel Post",
 ]
 
-# ── Tên shop mẫu (Bảo toàn tương thích seed_dim_tables) ──
+# ── Tên các gian hàng mẫu; giữ nguyên vì scripts/seed_dim_tables.py dùng danh sách này để tạo bảng cửa hàng ──
 SHOP_NAMES = [
     "MockStore Official Mall", "MockStore Official Shop", "BeautyHouseHCM", "TechZone Official",
     "FashionKorea_VN", "HomeDecorHN", "SportsGear365",
@@ -233,12 +241,18 @@ TIKTOK_CANCEL_REASONS = [
 
 
 # ─────────────────────────────────────────────────────────────
-# 2. DATA CLASSES — INVENTORY & ORDER EVENTS
+# 2. CẤU TRÚC DỮ LIỆU: một SKU trong kho, một lần xuất/nhập kho, một đơn Shopee, một đơn TikTok
 # ─────────────────────────────────────────────────────────────
 
 @dataclass
 class InventoryItem:
-    """Theo dõi trạng thái tồn kho thực tế của từng SKU trong kho Doanh nghiệp."""
+    """Trạng thái tồn kho của một SKU trong kho trung tâm.
+
+    stock_on_hand: số lượng đang có trong kho; incoming_stock: hàng đã đặt đang trên đường về,
+    về vào lúc restock_eta; pending_return_stock: hàng khách trả đang được gửi về kho;
+    total_sold / total_restocked / total_returned: số cộng dồn đã bán / đã nhập / đã nhận trả;
+    out_of_stock_count: số lần có đơn bị từ chối vì hết hàng.
+    """
     sku: str
     product_name: str
     category: str
@@ -262,11 +276,13 @@ class InventoryItem:
 
 @dataclass
 class InventoryMovementEvent:
-    """Ghi nhận sự kiện biến động xuất nhập tồn kho (Inventory Transaction Audit)."""
+    """Một lần tồn kho thay đổi (nhật ký xuất nhập kho), ghi lại số lượng trước và sau."""
     movement_id: str
     sku: str
     warehouse_id: str
-    movement_type: str  # "OUTBOUND_SALE" | "INBOUND_RESTOCK" | "OUT_OF_STOCK_REJECT" | "RETURN_RESTOCK" | "CANCEL_RELEASE"
+    # Loại biến động: OUTBOUND_SALE = xuất bán; INBOUND_RESTOCK = nhập hàng; OUT_OF_STOCK_REJECT = từ chối vì hết hàng;
+    # RETURN_RESTOCK = hàng trả về nhập lại kho; CANCEL_RELEASE = đơn hủy trước khi gửi nên trả lại số lượng đã giữ.
+    movement_type: str
     quantity: int
     stock_before: int
     stock_after: int
@@ -275,8 +291,10 @@ class InventoryMovementEvent:
 
 @dataclass
 class ShopeeOrderEvent:
-    """Sự kiện đơn hàng Shopee — tuân theo schema shopee_orders (84 cột).
-    Chọn lọc các cột quan trọng nhất cho mục tiêu demand forecasting."""
+    """Một đơn hàng Shopee, đặt tên cột theo dữ liệu xuất của Shopee (bộ đầy đủ có 84 cột).
+
+    Chỉ giữ các cột cần cho dự báo nhu cầu và quản lý tồn kho. Mỗi đơn mô phỏng có 1 SKU.
+    """
 
     # ─── Định danh ───
     pkId: str
@@ -356,14 +374,17 @@ class ShopeeOrderEvent:
     promotion_type: Optional[str] = None
     promotion_id: Optional[str] = None
 
-    # ─── Streaming metadata ───
+    # ─── Nhãn sàn, giúp các bước sau biết bản tin này là đơn Shopee ───
     _platform: str = field(default="shopee", repr=False)
 
 
 @dataclass
 class TikTokOrderEvent:
-    """Sự kiện đơn hàng TikTok Shop — tuân theo schema tiktok_orders (71 cột).
-    Chọn lọc các cột quan trọng nhất cho mục tiêu demand forecasting."""
+    """Một đơn hàng TikTok Shop, đặt tên cột theo dữ liệu xuất của TikTok Shop (bộ đầy đủ có 71 cột).
+
+    Tên cột khác Shopee (ví dụ created_time thay cho create_time, seller_sku thay cho item_sku);
+    bước ETL sẽ đưa hai sàn về cùng một cấu trúc chung.
+    """
 
     # ─── Định danh ───
     pkId: str
@@ -376,16 +397,16 @@ class TikTokOrderEvent:
     order_status: str
     created_time: str
     paid_time: Optional[str]
-    rts_time: Optional[str]          # Ready to Ship
+    rts_time: Optional[str]          # lúc người bán báo sẵn sàng giao (Ready to Ship)
     shipped_time: Optional[str]
     delivered_time: Optional[str]
     completed_time: Optional[str]
     cancelled_time: Optional[str]
     updated_time: str
 
-    # ─── SLA timestamps ───
+    # ─── Hạn chót sàn đặt ra cho từng bước (SLA) ───
     rts_sla_time: Optional[str]
-    tts_sla_time: Optional[str]      # Time to Ship SLA
+    tts_sla_time: Optional[str]      # hạn chót phải gửi hàng
     delivery_sla_time: Optional[str]
     cancel_sla_time: Optional[str]
 
@@ -444,7 +465,7 @@ class TikTokOrderEvent:
     product_id: str
     sku_id: str
 
-    # ─── Package ───
+    # ─── Kiện hàng ───
     package_id: Optional[str]
     package_status: Optional[str]
     item_cancel_reason: Optional[str]
@@ -454,22 +475,25 @@ class TikTokOrderEvent:
     updatedAt: str
     row_idx: int
 
-    # ─── Streaming metadata ───
+    # ─── Nhãn sàn, giúp các bước sau biết bản tin này là đơn TikTok ───
     _platform: str = field(default="tiktok", repr=False)
 
 
 # ─────────────────────────────────────────────────────────────
-# 3. CORE SIMULATOR
+# 3. BỘ SINH DỮ LIỆU CHÍNH
 # ─────────────────────────────────────────────────────────────
 
 class ECommerceSimulator:
-    """Sinh sự kiện đơn hàng giả lập và quản trị tồn kho thời gian thực cho 1 Doanh nghiệp:
-    - Mô hình 1 Doanh nghiệp bán đa kênh (Shopee Mall & TikTok Official Shop).
-    - Quản lý trạng thái tồn kho (Current Stock / Stock on Hand) theo từng SKU.
-    - Khấu trừ tồn kho khi xuất bán; từ chối/hủy đơn khi hết hàng (Out of Stock).
-    - Cơ chế đề xuất nhập hàng (Reorder Point - ROP) và nhập kho (Restock) sau Lead Time.
-    - Cảnh báo tồn kho 3 cấp độ: CRITICAL, WARNING, NORMAL.
-    - Vòng đời đơn hàng, phí sàn và xu hướng mùa vụ Việt Nam.
+    """Sinh đơn hàng giả lập và cập nhật tồn kho của doanh nghiệp theo từng đơn.
+
+    Mỗi lần gọi generate_event() tạo một đơn (Shopee hoặc TikTok), đồng thời trừ tồn kho
+    của SKU; hết hàng thì đơn bị hủy. Khi tồn kho xuống tới điểm đặt hàng, bộ sinh tự đặt
+    nhập thêm và hàng về sau lead_time_days ngày. get_inventory_snapshot() trả về ảnh chụp
+    tồn kho của mọi SKU kèm mức cảnh báo CRITICAL / WARNING / NORMAL.
+
+    Tham số chính: shopee_ratio (tỷ lệ đơn Shopee), cancel_rate (tỷ lệ khách tự hủy),
+    trend_weekly_pct (tăng trưởng mỗi tuần), initial_stock_override (tồn kho ban đầu riêng),
+    order_id_tag (mã lượt chạy chèn vào mã đơn).
     """
 
     def __init__(
@@ -482,9 +506,10 @@ class ECommerceSimulator:
         initial_stock_override: Optional[dict] = None,
         order_id_tag: str = "",
     ):
-        # Mã lượt chạy chèn vào mã đơn. Bộ đếm đơn bắt đầu lại từ 0 mỗi tiến trình, nên producer chạy lại
-        # trong cùng ngày từng cấp trùng mã (SPE261116000002…) và làm gộp/ghi đè đơn khác nhau (16/11/2026).
-        # Producer truyền tag theo giờ khởi động; generator lịch sử để trống để mã đơn ổn định theo seed.
+        # Mã lượt chạy (ví dụ "R142530") được chèn vào mã đơn. Lý do: bộ đếm đơn bắt đầu lại từ 0 mỗi lần
+        # chạy, nên nếu chạy producer hai lần trong cùng ngày, hai đơn khác nhau có thể trùng mã
+        # (ví dụ SPE261116000002) và bị gộp nhầm (đã xảy ra ngày 16/11/2026). Producer truyền mã theo giờ
+        # khởi động; bộ sinh dữ liệu lịch sử để trống để mã đơn chạy lại vẫn giống nhau theo seed.
         self.order_id_tag = order_id_tag
         self.shopee_ratio = shopee_ratio
         self.cancel_rate = cancel_rate
@@ -495,13 +520,15 @@ class ECommerceSimulator:
         self._row_idx = 0
         self._movement_counter = 0
 
-        # Khởi tạo trạng thái tồn kho nội bộ cho Doanh nghiệp
+        # Bộ đếm để đánh số đơn, số dòng TikTok và số phiếu xuất nhập kho.
+        # inventory: tồn kho hiện tại theo SKU; movement_history: nhật ký xuất nhập;
+        # pending_returns: các kiện hàng khách trả đang trên đường về kho.
         self.inventory: dict[str, InventoryItem] = {}
         self.movement_history: list[InventoryMovementEvent] = []
         self.pending_returns: list[dict] = []
         self._init_inventory(initial_stock_override)
 
-    # ──────────── Inventory Engine ────────────
+    # ──────────── Quản lý tồn kho ────────────
 
     def _init_inventory(self, stock_override: Optional[dict] = None):
         """Khởi tạo kho hàng ban đầu cho toàn bộ danh mục sản phẩm của Doanh nghiệp."""
@@ -532,7 +559,7 @@ class ECommerceSimulator:
             )
 
     def _process_incoming_restocks(self, now: datetime):
-        """Kiểm tra và nhập kho các lô hàng đã đến thời điểm giao (sau Lead Time)."""
+        """Nhập vào kho các lô hàng đã đặt mà tới giờ về (restock_eta <= now)."""
         dt_now = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
         for sku, inv in self.inventory.items():
             if inv.incoming_stock > 0 and inv.restock_eta is not None:
@@ -569,7 +596,7 @@ class ECommerceSimulator:
                     inv.last_updated = self._fmt(dt_now)
 
     def _process_pending_returns(self, now: datetime):
-        """Kiểm tra và tái nhập kho (Restock Return) cho các kiện hàng hoàn về đến kho tổng (sau 3-5 ngày)."""
+        """Nhập lại vào kho các kiện hàng khách trả đã về tới kho (3-5 ngày sau khi hủy)."""
         dt_now = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
         still_pending = []
         for ret in self.pending_returns:
@@ -604,7 +631,7 @@ class ECommerceSimulator:
         self.pending_returns = still_pending
 
     def _queue_return(self, sku: str, qty: int, order_id: str, cancel_time: Optional[datetime] = None):
-        """Đưa sản phẩm vào luồng logistics hoàn hàng (Reverse Logistics) về kho tổng sau 3-5 ngày."""
+        """Ghi nhận một kiện hàng bị hủy sau khi đã gửi đi: hàng sẽ quay về kho sau 3-5 ngày."""
         base_time = cancel_time or datetime.now(timezone.utc)
         dt_cancel = base_time if base_time.tzinfo is not None else base_time.replace(tzinfo=timezone.utc)
         return_lead_days = random.randint(3, 5)
@@ -620,7 +647,7 @@ class ECommerceSimulator:
             self.inventory[sku].pending_return_stock += qty
 
     def _release_cancelled_stock(self, sku: str, qty: int, order_id: str, now: datetime):
-        """Hoàn lại tồn kho tức thì khi đơn hàng bị huỷ trước khi xuất kho giao hàng."""
+        """Đơn bị hủy trước khi gửi hàng: cộng trả ngay số lượng đã trừ vào tồn kho."""
         if sku not in self.inventory:
             return
         inv = self.inventory[sku]
@@ -645,18 +672,18 @@ class ECommerceSimulator:
         self.movement_history.append(mov)
 
     def _deduct_inventory(self, sku: str, qty: int, order_id: str, now: datetime) -> tuple[bool, int]:
-        """
-        Khấu trừ tồn kho khi phát sinh đơn hàng:
-          - Trả về (True, stock_left) nếu đủ hàng để xuất bán.
-          - Trả về (False, stock_left) nếu không đủ hàng (Out of Stock).
-          - Tự động kích hoạt đề xuất nhập hàng (Reorder) nếu tồn kho giảm <= Reorder Point.
+        """Trừ tồn kho cho một đơn mới.
+
+        Trả về (True, tồn còn lại) nếu đủ hàng, (False, tồn còn lại) nếu không đủ (đơn sẽ bị hủy).
+        Trước khi trừ, nhập các lô hàng và hàng trả đã về. Sau khi trừ, nếu tồn kho <= điểm đặt hàng
+        và chưa có lô nào đang về thì tự đặt nhập reorder_qty, về sau lead_time_days ngày.
         """
         self._process_incoming_restocks(now)
         self._process_pending_returns(now)
         dt_now = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
 
         if sku not in self.inventory:
-            return True, 999  # Fallback nếu SKU không tồn tại trong kho
+            return True, 999  # SKU không có trong danh mục kho: coi như luôn đủ hàng
 
         inv = self.inventory[sku]
 
@@ -714,7 +741,7 @@ class ECommerceSimulator:
 
         return True, inv.stock_on_hand
 
-    # ──────────── Seasonality & Trend ────────────
+    # ──────────── Mùa vụ và xu hướng (chỉ dùng khi phát đơn trực tiếp) ────────────
 
     def _trend_multiplier(self, now: datetime) -> float:
         """Xu hướng tăng trưởng dài hạn: +trend_weekly_pct mỗi tuần kể từ start_date."""
@@ -724,7 +751,7 @@ class ECommerceSimulator:
         return 1.0 + self.trend_weekly_pct * weeks_elapsed
 
     def _is_flash_sale(self, now: datetime) -> bool:
-        """Flash sale vào khung giờ vàng: 12h-13h (lunch) và 20h-22h (tối)."""
+        """Giờ vàng flash sale: các giờ 12h, 20h và 21h (tức 12:00-12:59 và 20:00-21:59)."""
         return now.hour in (12, 20, 21)
 
     def _is_mega_sale(self, now: datetime) -> bool:
@@ -744,12 +771,13 @@ class ECommerceSimulator:
         return 1.0
 
     def _seasonal_multiplier(self, now: datetime) -> float:
-        """Hệ số tổng hợp: tuần × flash × mega × payday × ngày trong tuần × giờ trong ngày."""
+        """Hệ số nhân số đơn tại một thời điểm = ngày trong tuần x giờ trong ngày x flash sale x sale đôi x ngày lương x xu hướng."""
         # Hiệu ứng ngày trong tuần: T2-T6=1.0, T7=1.3, CN=1.2
         dow = now.weekday()
         dow_factor = {5: 1.3, 6: 1.2}.get(dow, 1.0)
 
-        # Hiệu ứng giờ trong ngày (bell curve hành vi mua sắm thương mại điện tử thực tế)
+        # Hiệu ứng giờ trong ngày: hai "quả chuông" quanh 10h30 sáng và 20h30 tối (đỉnh tối cao hơn),
+        # cộng mức nền 0.25 để ban đêm vẫn có ít đơn.
         hour = now.hour
         hour_factor = 0.25 + 0.75 * (
             0.8 * math.exp(-0.5 * ((hour - 10.5) / 2.5) ** 2) +
@@ -763,14 +791,15 @@ class ECommerceSimulator:
         return dow_factor * hour_factor * flash * mega * payday * self._trend_multiplier(now)
 
     def orders_per_second(self, now: datetime, base_rate: float = 3.0) -> int:
-        """Số đơn/giây thực tế sau khi áp dụng tất cả hệ số mùa vụ."""
+        """Số đơn cần sinh trong giây này = tốc độ cơ bản x hệ số mùa vụ, làm tròn, tối thiểu 1."""
         raw = base_rate * self._seasonal_multiplier(now)
         return max(1, int(round(raw)))
 
-    # ──────────── Helpers ────────────
+    # ──────────── Hàm phụ: sinh số điện thoại, tên khách, chọn sản phẩm/địa chỉ/gian hàng ────────────
 
     @staticmethod
     def _gen_phone() -> str:
+        """Số điện thoại di động Việt Nam ngẫu nhiên (đầu số thật + 7 chữ số)."""
         prefixes = ["032", "033", "034", "035", "036", "037", "038", "039",
                      "056", "058", "070", "076", "077", "078", "079",
                      "081", "082", "083", "084", "085", "086", "088", "089"]
@@ -778,12 +807,14 @@ class ECommerceSimulator:
 
     @staticmethod
     def _gen_buyer_username() -> str:
+        """Tên đăng nhập giả của người mua, ví dụ happy_panda_1234."""
         adjectives = ["happy", "cool", "lucky", "sweet", "smart", "fast"]
         nouns = ["buyer", "shopper", "user", "fan", "star", "cat", "panda"]
         return f"{random.choice(adjectives)}_{random.choice(nouns)}_{random.randint(100,9999)}"
 
     @staticmethod
     def _gen_recipient_name() -> str:
+        """Họ tên người nhận ngẫu nhiên kiểu Việt Nam (họ + tên đệm + tên)."""
         ho = random.choice(["Nguyễn", "Trần", "Lê", "Phạm", "Hoàng", "Huỳnh",
                              "Phan", "Vũ", "Võ", "Đặng", "Bùi", "Đỗ", "Hồ"])
         ten_dem = random.choice(["Văn", "Thị", "Hoàng", "Minh", "Thanh", "Đức", "Quốc"])
@@ -793,7 +824,8 @@ class ECommerceSimulator:
         return f"{ho} {ten_dem} {ten}"
 
     def _pick_product(self, now: Optional[datetime] = None) -> dict:
-        """Chọn SKU theo trọng số phổ biến (Pareto 80/20 sales distribution)."""
+        """Chọn ngẫu nhiên một SKU: SKU phổ biến hơn và đang vào mùa (theo demand.py) dễ được chọn hơn."""
+        # Nhập kiểu tương đối khi chạy như một gói, kiểu trực tiếp khi chạy riêng tệp này.
         if __package__:
             from .demand import expected_multiplier
         else:
@@ -804,10 +836,11 @@ class ECommerceSimulator:
         return random.choices(PRODUCT_CATALOG, weights=weights)[0]
 
     def _pick_address(self) -> dict:
+        """Chọn ngẫu nhiên một địa chỉ giao hàng trong danh sách mẫu."""
         return random.choice(VIETNAM_ADDRESSES)
 
     def _pick_shop(self, platform: Platform = Platform.SHOPEE) -> tuple[str, str, str]:
-        """Trả về (shop_name, shop_id, connection_id) của gian hàng chính hãng Doanh nghiệp."""
+        """Trả về (tên gian hàng, mã gian hàng, mã kết nối) của doanh nghiệp trên sàn được chọn."""
         channels = self.enterprise.get("channels", {})
         channel = channels.get(platform) or channels.get(Platform.SHOPEE, {})
         default_name = "MockStore Official Mall" if platform == Platform.SHOPEE else "MockStore Official Shop"
@@ -818,20 +851,24 @@ class ECommerceSimulator:
             channel.get("connection_id", default_conn),
         )
 
-    # ──────────── Order Lifecycle Logic ────────────
+    # ──────────── Vòng đời đơn hàng ────────────
 
     def _resolve_shopee_status(self, is_cancelled: bool) -> tuple[str, int]:
-        """Xác định trạng thái cuối và vị trí trong lifecycle.
-        Trả về (final_status, stage_index)."""
+        """Chọn trạng thái hiện tại của một đơn Shopee. Trả về (trạng thái, stage).
+
+        stage là vị trí trong SHOPEE_LIFECYCLE (0 = chưa thanh toán ... 3 = hoàn tất); với đơn
+        bị hủy, stage là bước mà đơn bị hủy.
+        """
         if is_cancelled:
             # Huỷ có thể xảy ra ở bất kỳ giai đoạn nào trước COMPLETED
             cancel_at = random.randint(0, 2)  # 0=UNPAID, 1=READY_TO_SHIP, 2=SHIPPED
             return ShopeeOrderStatus.CANCELLED.value, cancel_at
-        # Đơn hoàn thành — chọn random đang ở stage nào (mô phỏng real-time)
+        # Đơn không hủy: chọn ngẫu nhiên đơn đang ở bước nào (50% đã hoàn tất, 30% đang giao...).
         stage = random.choices(range(4), weights=[5, 15, 30, 50])[0]
         return SHOPEE_LIFECYCLE[stage].value, stage
 
     def _resolve_tiktok_status(self, is_cancelled: bool) -> tuple[str, int]:
+        """Như _resolve_shopee_status nhưng cho TikTok (6 bước, hủy được ở bước 0-3)."""
         if is_cancelled:
             cancel_at = random.randint(0, 3)
             return TikTokOrderStatus.CANCELLED.value, cancel_at
@@ -839,13 +876,15 @@ class ECommerceSimulator:
         return TIKTOK_LIFECYCLE[stage].value, stage
 
     def _generate_timestamps(self, create_time: datetime, stage: int, is_cancelled: bool):
-        """Sinh chuỗi timestamp theo vòng đời đơn hàng.
+        """Sinh các mốc thời gian của đơn, chỉ tới bước stage mà đơn đã đi qua.
+
         Quy tắc:
-          - pay_time   = create + 0–30 phút
-          - ship_time  = pay    + 1–3 ngày
-          - deliver    = ship   + 2–5 ngày
-          - complete   = deliver + 0–2 ngày
-          - cancel     = ở stage bị huỷ + 0–2h
+          - thanh toán = tạo đơn + 0-30 phút
+          - gửi hàng   = thanh toán + 1-3 ngày (+ 0-12 giờ)
+          - giao tới   = gửi hàng + 2-5 ngày (+ 0-23 giờ)
+          - hoàn tất   = giao tới + 0-2 ngày; với đơn TikTok đi hết 6 bước là + 1-3 ngày
+          - hủy        = mốc của bước bị hủy + 0-2 giờ
+        Trả về dict {pay, ship, deliver, complete, cancel}; mốc chưa xảy ra là None.
         """
         ts = {"pay": None, "ship": None, "deliver": None, "complete": None, "cancel": None}
 
@@ -877,13 +916,17 @@ class ECommerceSimulator:
 
     @staticmethod
     def _fmt(dt: Optional[datetime]) -> Optional[str]:
+        """Đổi thời điểm thành chuỗi ISO 8601 (ví dụ 2026-12-13T14:02:37+00:00); None giữ nguyên."""
         return dt.isoformat() if dt else None
 
-    # ──────────── FEE CALCULATION ────────────
+    # ──────────── Tính tiền và phí sàn ────────────
 
     @staticmethod
     def _calc_shopee_fees(original_price: float, quantity: int):
-        """Tính phí sàn Shopee theo quy tắc thực tế VN (ước lượng)."""
+        """Tính tiền hàng, giảm giá, voucher, phí sàn và tiền người bán thực nhận của một đơn Shopee.
+
+        Các tỷ lệ là ước lượng gần đúng mức phí ở Việt Nam, không phải biểu phí chính thức.
+        """
         subtotal = original_price * quantity
 
         # Giảm giá từ seller: 0-15% subtotal
@@ -911,6 +954,7 @@ class ECommerceSimulator:
         estimated_shipping = actual_shipping + random.randint(-5000, 5000)
         estimated_shipping = max(0, estimated_shipping)
 
+        # Tiền người bán thực nhận (escrow) = tiền khách trả - các loại phí + một nửa phí vận chuyển.
         escrow = round(buyer_amount - commission_fee - service_fee
                        - transaction_fee + actual_shipping * 0.5)
         escrow = max(0, escrow)
@@ -932,7 +976,7 @@ class ECommerceSimulator:
 
     @staticmethod
     def _calc_tiktok_fees(item_price: float, quantity: int):
-        """Tính phí sàn TikTok Shop theo quy tắc ước lượng VN."""
+        """Tính tiền hàng, giảm giá, phí vận chuyển, thuế và tổng tiền của một đơn TikTok Shop (ước lượng)."""
         subtotal = item_price * quantity
 
         seller_disc_pct = random.choice([0, 0, 0.05, 0.08, 0.10, 0.15])
@@ -943,18 +987,18 @@ class ECommerceSimulator:
 
         sale_price = max(0, item_price * (1 - seller_disc_pct - platform_disc_pct))
 
-        # Shipping
+        # Phí vận chuyển: phí gốc trừ phần người bán và sàn hỗ trợ
         original_shipping = random.choice([15_000, 20_000, 25_000, 30_000, 35_000])
         ship_seller_disc = random.choice([0, 0, original_shipping, original_shipping // 2])
         ship_platform_disc = random.choice([0, 0, 0, min(15_000, original_shipping)])
         shipping_fee = max(0, original_shipping - ship_seller_disc - ship_platform_disc)
 
-        # Tax (VAT 10%)
+        # Thuế giá trị gia tăng 10% trên tiền hàng và tiền vận chuyển
         product_tax = round(subtotal * 0.10)
         shipping_tax = round(shipping_fee * 0.10)
         tax_amount = product_tax + shipping_tax
 
-        # Other fees
+        # Phí khác: đơn nhỏ dưới 50.000 đ chịu phụ phí 5.000 đ; phí bảo hiểm ngẫu nhiên
         small_order_fee = 5_000 if subtotal < 50_000 else 0
         insurance_fee = random.choice([0, 0, 0, 1_000, 2_000])
         retail_delivery_fee = 0
@@ -982,18 +1026,20 @@ class ECommerceSimulator:
             "insurance_fee": insurance_fee,
         }
 
-    # ──────────── EVENT GENERATORS ────────────
+    # ──────────── Sinh một đơn hàng ────────────
 
     def _generate_shopee_event(self, now: datetime, product: Optional[dict] = None) -> ShopeeOrderEvent:
+        """Sinh một đơn Shopee tạo lúc now (product để trống thì chọn ngẫu nhiên) và trừ tồn kho tương ứng."""
         self._order_counter += 1
         product = product if product is not None else self._pick_product(now)
         addr = self._pick_address()
         shop_name, shop_id, conn_id = self._pick_shop(Platform.SHOPEE)
 
+        # Mã đơn = SPE + ngày (yymmdd) + mã lượt chạy + số thứ tự 6 chữ số, ví dụ SPE261213R142530000001.
         order_sn = f"SPE{now.strftime('%y%m%d')}{self.order_id_tag}{self._order_counter:06d}"
 
+        # Số lượng mua: phần lớn là 1-2 sản phẩm; giờ flash sale khách mua thêm 1-3 sản phẩm (tối đa 10).
         qty = random.choices([1, 2, 3, 4, 5], weights=[50, 25, 12, 8, 5])[0]
-        # Flash sale → tăng quantity
         if self._is_flash_sale(now):
             qty = min(10, qty + random.randint(1, 3))
 
@@ -1013,15 +1059,17 @@ class ECommerceSimulator:
             cancel_reason = random.choice(SHOPEE_CANCEL_REASONS) if is_cancelled else None
             cancel_by = random.choice(["buyer", "seller", "system"]) if is_cancelled else None
 
+            # Hủy trước khi gửi hàng thì trả lại tồn kho ngay; hủy khi hàng đã đi thì hàng quay về sau vài ngày.
             if is_cancelled:
                 if stage < 2:
                     self._release_cancelled_stock(product["sku"], qty, order_sn, now)
                 else:
                     self._queue_return(product["sku"], qty, order_sn, now)
 
+        # Đơn Shopee hoàn tất cần đủ mốc tới "hoàn tất" nên truyền stage 4 (bước tương ứng bên TikTok).
         ts = self._generate_timestamps(now, 4 if status == 'COMPLETED' else stage, is_cancelled)
 
-        # Discounted price
+        # Giá sau giảm của sản phẩm: 80-100% giá gốc
         disc_price = round(product["price"] * random.uniform(0.80, 1.0))
 
         fees = self._calc_shopee_fees(product["price"], qty)
@@ -1029,7 +1077,7 @@ class ECommerceSimulator:
         payment = random.choice(SHOPEE_PAYMENT_METHODS)
         is_cod = "True" if payment == "COD" else "False"
 
-        # Dùng timezone-aware datetime cho synced_at / update_time
+        # Lúc đồng bộ dữ liệu từ sàn (synced_at) là thời điểm hiện tại theo UTC, có ghi múi giờ.
         _utcnow = datetime.now(timezone.utc)
         pk_id = f"SPE-{shop_id}-{order_sn}"
         user_id = f"USR-{random.randint(100000, 999999)}"
@@ -1051,7 +1099,7 @@ class ECommerceSimulator:
             cancel_time=self._fmt(ts["cancel"]),
             cancel_reason=cancel_reason,
             cancel_by=cancel_by,
-            fulfillment_flag="fulfilled_by_seller",  # Kho Doanh nghiệp tự vận hành
+            fulfillment_flag="fulfilled_by_seller",  # doanh nghiệp tự đóng gói và giao từ kho của mình
             item_name=product["name"],
             item_sku=product["sku"],
             model_name=product.get("category"),
@@ -1081,7 +1129,7 @@ class ECommerceSimulator:
             buyer_username=self._gen_buyer_username(),
             recipient_name=self._gen_recipient_name(),
             phone=self._gen_phone(),
-            full_address="***",  # masked for privacy
+            full_address="***",  # che địa chỉ chi tiết để bảo vệ thông tin cá nhân
             state=addr["state"],
             city=addr["city"],
             district=addr["district"],
@@ -1101,6 +1149,7 @@ class ECommerceSimulator:
         )
 
     def _generate_tiktok_event(self, now: datetime, product: Optional[dict] = None) -> TikTokOrderEvent:
+        """Sinh một đơn TikTok Shop tạo lúc now và trừ tồn kho; giờ livestream có nhiều đơn loại livestream."""
         self._order_counter += 1
         self._row_idx += 1
         product = product if product is not None else self._pick_product(now)
@@ -1108,6 +1157,7 @@ class ECommerceSimulator:
         shop_name, shop_id, conn_id = self._pick_shop(Platform.TIKTOK)
         warehouse_id = self.enterprise["central_warehouse"]["warehouse_id"]
 
+        # Mã đơn = TT + ngày (yymmdd) + mã lượt chạy + số thứ tự 6 chữ số.
         order_id = f"TT{now.strftime('%y%m%d')}{self.order_id_tag}{self._order_counter:06d}"
 
         qty = random.choices([1, 2, 3, 4, 5], weights=[55, 22, 12, 7, 4])[0]
@@ -1135,6 +1185,7 @@ class ECommerceSimulator:
             status, stage = self._resolve_tiktok_status(is_cancelled)
             item_cancel_reason = random.choice(TIKTOK_CANCEL_REASONS) if is_cancelled else None
 
+            # Hủy trước khi gửi hàng thì trả lại tồn kho ngay; hủy khi hàng đã đi thì hàng quay về sau vài ngày.
             if is_cancelled:
                 if stage < 2:
                     self._release_cancelled_stock(product["sku"], qty, order_id, now)
@@ -1152,6 +1203,7 @@ class ECommerceSimulator:
         user_id = f"USR-{random.randint(100000, 999999)}"
         buyer_uid = f"TTBUY-{random.randint(1000000, 9999999)}"
 
+        # Trạng thái ở cấp sản phẩm của TikTok gần giống trạng thái đơn, riêng SHIPPED gọi là IN_TRANSIT.
         item_status_map = {
             TikTokOrderStatus.UNPAID.value: "UNPAID",
             TikTokOrderStatus.AWAITING_SHIPMENT.value: "AWAITING_SHIPMENT",
@@ -1237,12 +1289,14 @@ class ECommerceSimulator:
             row_idx=self._row_idx,
         )
 
-    # ──────────── PUBLIC API: INVENTORY & ORDERS ────────────
+    # ──────────── Các hàm dùng từ bên ngoài: tồn kho và sinh đơn ────────────
 
     def get_inventory_snapshot(self, as_of: Optional[datetime] = None) -> list[dict]:
-        """
-        Trích xuất ảnh chụp trạng thái tồn kho (Inventory Snapshot) cho toàn bộ danh mục sản phẩm,
-        phù hợp nạp trực tiếp vào bảng Fact_Inventory_Daily.
+        """Ảnh chụp tồn kho của mọi SKU tại thời điểm as_of (mặc định là bây giờ).
+
+        Mỗi dòng có tồn kho, điểm đặt hàng, hàng đang về, mức cảnh báo (CRITICAL nếu tồn <= tồn an toàn,
+        WARNING nếu tồn <= điểm đặt hàng, còn lại NORMAL) và số lượng đề xuất nhập. Producer gửi các dòng
+        này vào Kafka (topic inventory.logs) để nạp vào bảng Fact_Inventory_Daily.
         """
         dt_now = as_of or datetime.now(timezone.utc)
         self._process_incoming_restocks(dt_now)
@@ -1285,12 +1339,12 @@ class ECommerceSimulator:
         return rows
 
     def get_inventory_alerts(self, as_of: Optional[datetime] = None) -> list[dict]:
-        """Lọc ra các SKU đang bị thiếu hàng hoặc cần nhập thêm (CRITICAL hoặc WARNING)."""
+        """Chỉ lấy các SKU đang thiếu hàng hoặc cần nhập thêm (mức CRITICAL hoặc WARNING)."""
         snapshot = self.get_inventory_snapshot(as_of)
         return [item for item in snapshot if item["alert_level"] in ("CRITICAL", "WARNING")]
 
     def restock_sku(self, sku: str, quantity: int, immediate: bool = True, now: Optional[datetime] = None):
-        """Chủ động nhập thêm hàng cho 1 SKU (thủ công hoặc theo quyết định quản trị)."""
+        """Nhập thêm hàng cho một SKU theo yêu cầu: immediate=True thì vào kho ngay, False thì về sau lead time."""
         if sku not in self.inventory:
             return
         inv = self.inventory[sku]
@@ -1320,14 +1374,14 @@ class ECommerceSimulator:
             inv.restock_eta = self._fmt(dt_now + timedelta(days=inv.lead_time_days))
 
     def reset_inventory(self, stock_override: Optional[dict] = None):
-        """Khôi phục tồn kho về trạng thái ban đầu."""
+        """Đưa tồn kho về trạng thái ban đầu và xóa nhật ký xuất nhập."""
         self.movement_history.clear()
         self.pending_returns.clear()
         self._movement_counter = 0
         self._init_inventory(stock_override)
 
     def generate_event(self, now: Optional[datetime] = None) -> dict:
-        """Sinh 1 sự kiện đơn hàng (Shopee hoặc TikTok) và tự động cập nhật tồn kho."""
+        """Sinh một đơn (Shopee hoặc TikTok theo shopee_ratio), cập nhật tồn kho, trả về dạng dict để gửi đi."""
         now = now or datetime.now(timezone.utc)
         if random.random() < self.shopee_ratio:
             event = self._generate_shopee_event(now)
@@ -1335,7 +1389,7 @@ class ECommerceSimulator:
             event = self._generate_tiktok_event(now)
 
         d = asdict(event)
-        # Loại bỏ None values để giảm payload size
+        # Bỏ các cột rỗng (None) cho bản tin gọn hơn.
         return {k: v for k, v in d.items() if v is not None}
 
     def run(
@@ -1344,13 +1398,12 @@ class ECommerceSimulator:
         duration_seconds: Optional[int] = None,
         output_mode: str = "print",  # "print" | "return"
     ):
-        """
-        Vòng lặp sinh sự kiện liên tục.
+        """Sinh đơn liên tục mỗi giây và in ra màn hình dạng JSON (dùng để chạy thử).
 
-        Args:
-            base_events_per_second: Tốc độ cơ bản (trước khi nhân hệ số mùa vụ).
-            duration_seconds: Giới hạn thời gian chạy (None = chạy vô hạn).
-            output_mode: "print" = in ra stdout, "return" = yield events.
+        Tham số:
+            base_events_per_second: số đơn mỗi giây trước khi nhân hệ số mùa vụ.
+            duration_seconds: chạy trong bao nhiêu giây (None = chạy mãi đến khi dừng tay).
+            output_mode: "print" thì in từng đơn; giá trị khác thì chỉ sinh mà không in.
         """
         start = time.time()
 
@@ -1371,7 +1424,7 @@ class ECommerceSimulator:
         base_events_per_second: float = 3.0,
         duration_seconds: Optional[int] = None,
     ):
-        """Generator version: yield events liên tục, dùng khi tích hợp Kafka."""
+        """Giống run() nhưng trả từng đơn ra cho nơi gọi (generator), dùng khi gửi vào Kafka."""
         start = time.time()
 
         while duration_seconds is None or (time.time() - start) < duration_seconds:
@@ -1385,7 +1438,7 @@ class ECommerceSimulator:
 
 
 # ─────────────────────────────────────────────────────────────
-# 4. DEMO — Chạy thử mô phỏng Doanh nghiệp & Tồn kho
+# 4. CHẠY THỬ: python data_simulator/data_simulator.py in vài đơn mẫu, tồn kho và hệ số theo giờ
 # ─────────────────────────────────────────────────────────────
 
 if __name__ == "__main__":

@@ -1,3 +1,5 @@
+// Trang Giám sát (#/giam-sat): chỉ số Prometheus, dashboard Grafana vẽ lại trên cổng, cảnh báo và ô truy vấn PromQL.
+// API: /api/monitoring/*.
 import { action, ago, algorithmName, api, card, clock, dec, fill, fine, grafanaUrl, h, head, num, seconds, segmented, skeleton, stamp, stat, table, tabs, tag, ticker } from './core.js';
 import { lines, split } from './charts.js';
 

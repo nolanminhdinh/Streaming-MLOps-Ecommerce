@@ -1,8 +1,14 @@
-"""Origin-only features and direct forecasts for sparse daily demand.
+"""Dự báo cho sản phẩm bán thưa (nhiều ngày không bán được cái nào).
 
-No synthetic forecast is treated as an observed sale. All horizon features use
-the same observed prefix and known future calendar. This module is importable in
-the serving image so saved candidates do not depend on a training-script path.
+Đây là các ứng viên thử nghiệm offline (SBA, TSB, Hurdle, gradient boosting dự báo thẳng
+1..14 ngày); CHƯA được nối vào dịch vụ dự báo đang chạy.
+
+Nguyên tắc:
+  - Không bao giờ coi số dự báo là số bán thật: đặc trưng của mọi tầm dự báo chỉ lấy từ lịch sử
+    đã quan sát đến ngày gốc (origin) và lịch của ngày tương lai (thứ, cuối tuần), vốn biết trước.
+  - "panel" là ma trận số bán: mỗi hàng một SKU, mỗi cột một ngày liên tục.
+  - Module nằm trong serving/ để tệp mô hình đã lưu import được trong image serving,
+    không phụ thuộc đường dẫn của script huấn luyện.
 """
 from __future__ import annotations
 
@@ -10,6 +16,7 @@ from datetime import timedelta
 import numpy as np
 import pandas as pd
 
+# Tên các đặc trưng, đúng thứ tự cột mà origin_features() tạo ra.
 FEATURE_NAMES = [
     "last", "lag6", "lag7", "mean7", "mean14", "mean28", "mean56",
     "median28", "std28", "positive_rate7", "positive_rate28", "positive_rate56",
@@ -20,6 +27,7 @@ FEATURE_NAMES = [
 
 
 def validate_panel(panel):
+    # Kiểm tra ma trận số bán: 2 chiều, không rỗng, không NaN/vô cực, không âm.
     y = np.asarray(panel, dtype=float)
     if y.ndim != 2 or not all(y.shape) or not np.isfinite(y).all() or (y < 0).any():
         raise ValueError("Demand panel must be a nonempty finite nonnegative two-dimensional array.")
@@ -27,7 +35,11 @@ def validate_panel(panel):
 
 
 def origin_features(panel, origin_date, horizons):
-    """SKU-major, horizon-minor rows, made solely from observed history."""
+    """Tạo bảng đặc trưng tại ngày gốc cho mọi SKU và mọi tầm dự báo.
+
+    Thứ tự dòng: SKU 1 với tầm 1..h, rồi SKU 2 với tầm 1..h, ...
+    Đặc trưng lịch sử chỉ dùng số bán đã quan sát; đặc trưng lịch mô tả ngày được dự báo.
+    """
     y = validate_panel(panel)
     horizons = np.asarray(horizons, dtype=int)
     if len(horizons) == 0 or (horizons < 1).any():
@@ -60,6 +72,11 @@ def origin_features(panel, origin_date, horizons):
 
 
 def statistical_forecast(panel, horizon, method="moving_average7", alpha=0.1, beta=0.1):
+    # Dự báo bằng phương pháp thống kê cho `horizon` ngày tới:
+    #   moving_average7 / naive / seasonal_naive: lặp từng ngày, ngày sau dùng dự báo của ngày trước;
+    #   zero / median28 / mean28: một con số cố định cho mọi ngày;
+    #   sba (Croston có hiệu chỉnh Syntetos-Boylan) và tsb (Teunter-Syntetos-Babai): làm mượt
+    #   riêng "lượng bán khi có bán" và "khoảng cách / xác suất có bán", dành cho nhu cầu thưa.
     y = validate_panel(panel)
     if horizon < 1: raise ValueError("horizon must be positive")
     n, t = y.shape
@@ -91,13 +108,17 @@ def statistical_forecast(panel, horizon, method="moving_average7", alpha=0.1, be
         interval[update] += alpha * (gap[update] - interval[update])
         gap[positive] = 0; initialized |= positive
     pred = probability * level if method == "tsb" else (1 - alpha / 2) * level / interval
-    # Without new observations the multi-step conditional mean stays at the
-    # estimated rate; do not feed fractional forecasts back as observed events.
+    # Không có quan sát mới thì kỳ vọng các ngày sau vẫn bằng mức đã ước lượng;
+    # không đưa dự báo (số lẻ) ngược lại như thể đó là ngày có bán thật.
     return np.repeat(pred[:, None], horizon, axis=1)
 
 
 class SparseDemandRegressor:
-    """Pooled direct 1..14-day histogram boosting with explicit point estimates."""
+    """Một mô hình gradient boosting chung cho mọi SKU, dự báo thẳng từng tầm 1..14 ngày.
+
+    objective: "absolute_error" (dự báo trung vị), "poisson" (dự báo trung bình số đếm)
+    hoặc "hurdle" (hai bước: có bán hay không, rồi bán bao nhiêu nếu có).
+    """
     def __init__(self, objective="absolute_error", n_estimators=100, learning_rate=0.05, training_window_days=120):
         if objective not in ["absolute_error", "poisson", "hurdle"]:
             raise ValueError("Unsupported sparse-demand objective.")
@@ -109,6 +130,8 @@ class SparseDemandRegressor:
         self.max_horizon = 14
 
     def fit_history(self, panel, dates):
+        # Học từ lịch sử: mỗi ngày gốc trong `training_window_days` ngày gần nhất tạo một lô ví dụ
+        # (đặc trưng tại ngày gốc -> số bán thật của ngày gốc + k). Cần ít nhất 44 ngày liên tục.
         from sklearn.ensemble import HistGradientBoostingClassifier, HistGradientBoostingRegressor
         y = validate_panel(panel)
         if len(dates) != y.shape[1] or y.shape[1] < 44:
@@ -117,14 +140,15 @@ class SparseDemandRegressor:
         if any(b - a != timedelta(days=1) for a,b in zip(dates,dates[1:])):
             raise ValueError("Training dates must be contiguous daily observations.")
         X, targets = [], []
-        # A label is admitted only if its target day lies in the provided prefix.
+        # Chỉ lấy nhãn khi ngày được dự báo nằm trong lịch sử đã có (không nhìn trộm tương lai);
+        # bỏ SKU chưa từng bán tính đến ngày gốc.
         for origin in range(max(28, y.shape[1] - self.training_window_days), y.shape[1] - 1):
             horizons = np.arange(1, min(14, y.shape[1] - 1 - origin) + 1)
             known = (y[:, :origin + 1] > 0).any(axis=1)
             rows = origin_features(y[:, :origin + 1], dates[origin], horizons)
             mask = np.repeat(known, len(horizons))
             X.append(rows[mask]); targets.append(y[:, origin + horizons].reshape(-1)[mask])
-        # Own contiguous arrays for the native histogram implementation.
+        # Chuyển sang mảng liền bộ nhớ, kiểu float32, cho thư viện tính nhanh hơn.
         X = np.ascontiguousarray(np.vstack(X), dtype=np.float32)
         target = np.ascontiguousarray(np.concatenate(targets), dtype=np.float32)
         if not len(target): raise ValueError("No observed training targets are available.")
@@ -147,6 +171,7 @@ class SparseDemandRegressor:
         return self
 
     def predict(self, X):
+        # Dự báo từ bảng đặc trưng; với "hurdle": xác suất có bán >= 0,5 thì lấy lượng dự báo, ngược lại 0.
         X = np.asarray(X, dtype=float)
         if X.ndim != 2 or X.shape[1] != len(FEATURE_NAMES) or not np.isfinite(X).all():
             raise ValueError("Unexpected direct sparse-demand feature contract.")
@@ -160,12 +185,14 @@ class SparseDemandRegressor:
         return np.maximum(0, pred)
 
     def forecast_panel(self, panel, origin_date, horizon=14):
+        # Dự báo cả ma trận SKU cho `horizon` ngày tới; kết quả mỗi hàng một SKU, mỗi cột một ngày.
         if not 1 <= horizon <= self.max_horizon: raise ValueError("Direct model supports horizons 1..14.")
         panel = validate_panel(panel)
         X = origin_features(panel, origin_date, np.arange(1, horizon + 1))
         return self.predict(X).reshape(panel.shape[0], horizon)
 
     def predict_horizon_from_history(self, history, horizon):
+        # Dự báo cho một SKU từ danh sách {date, daily_demand} liên tục (định dạng dịch vụ dự báo dùng).
         if not history: raise ValueError("Observed daily history is required.")
         if any("date" not in row for row in history): raise ValueError("History dates are required.")
         dates = [pd.Timestamp(row["date"]).date() for row in history]
@@ -176,7 +203,11 @@ class SparseDemandRegressor:
 
 
 class VolumeCalibratedSparseModel:
-    """Scale a conditional-mean model using prior out-of-time total-volume errors."""
+    """Bọc một mô hình và nhân kết quả với hệ số hiệu chỉnh.
+
+    Hệ số lấy từ sai lệch tổng khối lượng ở các giai đoạn kiểm tra trước đó (ngoài thời gian
+    huấn luyện), để tổng dự báo không bị thiếu/thừa có hệ thống.
+    """
     def __init__(self, model, factor):
         if not np.isfinite(factor) or factor <= 0:
             raise ValueError("Calibration factor must be positive and finite.")

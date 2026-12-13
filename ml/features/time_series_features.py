@@ -59,8 +59,9 @@ class TimeSeriesFeatureExtractor:
             df = df[df["order_status"] != "CANCELLED"].copy()
 
         df["date"] = pd.to_datetime(df[date_col]).dt.date
-        # Streaming has order-line grain; count orders once even with repeated SKU lines.
-        # Historical anonymized IDs can be reused, so retain their row-count semantics.
+        # Dữ liệu đi qua pipeline có mỗi dòng là một dòng hàng: đếm số đơn khác nhau, để đơn có
+        # nhiều dòng cùng SKU chỉ tính một lần. Dữ liệu lịch sử ẩn danh có thể dùng lại mã đơn,
+        # nên vẫn đếm theo số dòng.
         order_metric = (quantity_col, "count")
         if "source_line_id" in df and "order_id" in df:
             df["_order_business_key"] = list(zip(df.get("platform", pd.Series("", index=df.index)), df["order_id"]))
@@ -162,7 +163,7 @@ class TimeSeriesFeatureExtractor:
                 grp[f"rolling_max_{window}"] = shifted_target.rolling(window=window, min_periods=1).max()
                 grp[f"rolling_min_{window}"] = shifted_target.rolling(window=window, min_periods=1).min()
 
-            # ── 4. Exponential Moving Average (EMA) ──
+            # ── 4. Trung bình trượt hàm mũ (EMA): ngày càng gần trọng số càng lớn ──
             for span in self.ema_spans:
                 grp[f"ema_{span}"] = shifted_target.ewm(span=span, adjust=False).mean()
 

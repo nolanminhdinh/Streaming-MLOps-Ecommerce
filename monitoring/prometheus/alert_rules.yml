@@ -1,3 +1,6 @@
+# Luật cảnh báo của Prometheus: mỗi mục "alert" là một điều kiện (expr) trên chỉ số; điều kiện đúng
+# liên tục trong thời gian "for" thì cảnh báo được bắn sang Alertmanager.
+# Chỉ số do dịch vụ dự báo (serving/app/main.py, /metrics) xuất ra.
 groups:
   - name: ecommerce-training-readiness
     rules:

@@ -44,7 +44,7 @@ except ImportError:
 
 
 # ─────────────────────────────────────────────────────────────
-# 1. DATASET: SLIDING WINDOW TENSOR GENERATOR
+# 1. TẬP DỮ LIỆU: cắt chuỗi thành các cửa sổ trượt (tensor 3 chiều)
 # ─────────────────────────────────────────────────────────────
 
 class TimeSeriesSequenceDataset(Dataset if HAS_TORCH else object):
@@ -133,7 +133,7 @@ if HAS_TORCH:
             )
 
         def forward(self, x):
-            # x shape: (batch_size, seq_len, input_dim)
+            # kích thước x: (số mẫu trong lô, độ dài chuỗi, số đặc trưng)
             lstm_out, _ = self.lstm(x)
             # Lấy vector ẩn tại bước thời gian cuối cùng: (batch_size, hidden_dim)
             last_hidden = lstm_out[:, -1, :]

@@ -41,7 +41,7 @@ def note(d, text, x, y, w, h=100):
 def col(name, typ='TEXT', pk=False, fk=False, nullable=False):
     return dict(name=name, type=typ, pk=pk, fk=fk, nullable=nullable)
 
-# 01 — Functional scope: actors are external to the pipeline.
+# 01 - Phạm vi chức năng: các tác nhân nằm ngoài pipeline.
 d=diagram('01_Use_case_Pham_vi_va_tac_nhan', '01 · Phạm vi chức năng và tác nhân', 'usecase',
  'Chương 2 — Phân tích yêu cầu, trước kiến trúc',
  'Chỉ rõ ai sử dụng đầu ra và ai vận hành; phân biệt chức năng liên tục với tác vụ kích hoạt riêng.',
@@ -57,7 +57,7 @@ for k in ['u2','u6']: edge(d,'analyst',k,kind='association')
 edge(d,'mluser','u5',kind='association')
 note(d,'Luồng ingestion–ETL chạy liên tục. Training, đăng ký model và retraining là tác vụ kích hoạt riêng. Power BI do sinh viên tự hoàn thiện; sơ đồ này chỉ thể hiện vai trò đọc đầu ra.',300,850,1110,95)
 
-# 02 — The two source branches must not be represented as one automatic ML loop.
+# 02 - Hai nhánh nguồn không được vẽ thành một vòng học máy tự động.
 d=diagram('02_Component_Kien_truc_pipeline_end_to_end', '02 · Kiến trúc thành phần và luồng dữ liệu', 'component',
  'Chương 2 — Thiết kế kiến trúc tổng thể',
  'Tách luồng đơn hàng, tồn kho và CSV lịch sử; biểu diễn rõ các tác vụ ML riêng.',
@@ -79,7 +79,7 @@ for e in d['edges']:
     if (e['a'],e['b'])==('inv','pg'):e['points']=[[560,515],[560,570],[840,570],[840,650]]
 note(d,'Bảng lịch sử nằm trong cùng PostgreSQL, tách theo nguồn/hạt. Giám sát: /metrics → Prometheus → Grafana; cảnh báo → Alertmanager → receiver nội bộ. Nguồn live là mô phỏng; nhánh ML không phải vòng tự động khép kín.',60,1080,1660,105)
 
-# 03 — Physical deployment is local, with optional jobs called out separately.
+# 03 - Triển khai vật lý trên một máy; các tác vụ tùy chọn vẽ tách riêng.
 d=diagram('03_Deployment_Docker_va_tai_nguyen', '03 · Triển khai local bằng Docker Compose', 'deployment',
  'Chương 2 — Thiết kế triển khai; Chương 3 — Môi trường thực nghiệm',
  'Phân biệt máy chủ local, mạng container, dịch vụ thường trực và các profile chạy theo yêu cầu.',
@@ -95,7 +95,7 @@ node(d,'recv','alert-receiver:9094',105,755,340,105,'deploy','Ghi alerts.jsonl n
 node(d,'jobs','Tác vụ theo yêu cầu',525,755,600,115,'deploy','trainer [training] · csv-backup [backup] · demo-web [demo]',ORANGE,parent='docker')
 note(d,'Dữ liệu bền vững: volume Kafka/ZooKeeper, MinIO, PostgreSQL, Prometheus, Grafana, Alertmanager; bind mount data/ cho checkpoint, lineage và manifest. Trainer ghi riêng, serving đọc data/ ở chế độ chỉ đọc.',80,975,1500,100)
 
-# 04 — Activity covers row-level rejection, conservation and the second commit boundary.
+# 04 - Sơ đồ hoạt động: loại từng dòng, bảo toàn số dòng và điểm commit thứ hai.
 d=diagram('04_Activity_Xu_ly_don_hang_va_checkpoint', '04 · Quy trình ETL và checkpoint đơn hàng', 'activity',
  'Chương 2 — Thiết kế quy trình xử lý dữ liệu',
  'Làm rõ phân loại dòng lỗi, chống trùng, đối soát số dòng và điều kiện được checkpoint.',
@@ -113,7 +113,7 @@ edge(d,'load','retry','lỗi nạp',[[520,1187],[245,1187],[245,1155]])
 note(d,'Luồng này bắt đầu khi raw đã được lưu. Kafka orders offset được commit ở consumer sau khi ghi raw thành công; checkpoint ETL là mốc độc lập sau xử lý. Không có bảo đảm exactly-once toàn hệ thống.',45,180,390,225)
 note(d,'Nếu không lấy được khóa: không xử lý mẻ, thử chu kỳ sau. Mẻ chỉ có dòng lỗi vẫn được hoàn tất nếu đã lưu quarantine và đối soát đầy đủ. Các transaction nạp dimension/fact không phải một transaction chung cho toàn pipeline.',1000,180,380,250)
 
-# 05 — Successful sequence; failure alternatives are covered by activity 04.
+# 05 - Trình tự khi thành công; các nhánh lỗi đã có ở sơ đồ 04.
 d=diagram('05_Sequence_Hai_moc_commit_va_replay', '05 · Hai mốc commit và khả năng phát lại', 'sequence',
  'Chương 2 — Thiết kế tương tác; Chương 3 — Giải thích kiểm thử replay',
  'Phân biệt commit offset Kafka với checkpoint ETL; thể hiện thứ tự ghi raw, quarantine và warehouse.',
@@ -124,7 +124,7 @@ messages=[('c','k','poll() lấy bản tin'),('k','c','JSON + topic/partition/of
 for i,(a,b,label) in enumerate(messages): edge(d,a,b,label,points=[[0,225+i*65],[0,225+i*65]],kind='message',dashed=i in [1,3,6,8,11,13])
 note(d,'Crash giữa mốc 1 và mốc 2: raw vẫn còn; ETL đọc lại object chưa checkpoint. Crash sau khi DB đã ghi nhưng trước checkpoint: upsert và version guard giúp chạy lại không cộng trùng fact. Đây là at-least-once.',40,1310,1640,110)
 
-# 06 — Bounded backfill and dry-run semantics.
+# 06 - Chạy lại có giới hạn (backfill) và chế độ diễn tập.
 d=diagram('06_Activity_Backfill_co_gioi_han_va_audit', '06 · Chạy lại dữ liệu có giới hạn và lưu audit', 'activity',
  'Chương 2 — Thiết kế phục hồi / backfill',
  'Thể hiện lựa chọn object, giới hạn 31 ngày, khóa chung, dry-run mặc định và audit độc lập.',
@@ -141,7 +141,7 @@ edge(d,'apply','after','kết quả',[[1230,895],[1230,1020],[950,1020]])
 note(d,'Nếu lỗi ở một ngày: dừng, lưu ngày lỗi và kết quả các ngày trước; không giả định rollback toàn khoảng ngày. Khi chỉ định object, ngày không có object được chọn không được chuyển thành quét cả partition.',35,120,390,265)
 note(d,'Thời gian của bản ghi replay phản ánh tuổi dữ liệu được chạy lại. Không dùng tuổi replay để chấm SLA của luồng live mới.',1030,120,390,180)
 
-# 07 — Physical star schema of the order-line warehouse.
+# 07 - Lược đồ hình sao vật lý của kho dòng đơn.
 d=diagram('07_ERD_Star_schema_don_hang_6_dimensions', '07 · Star schema đơn hàng — hạt dòng sản phẩm', 'erd',
  'Chương 2 — Thiết kế cơ sở dữ liệu',
  'Thể hiện đúng 6 dimensions và khóa chống trùng ở grain dòng đơn; không nhầm fact với order header.',
@@ -163,7 +163,7 @@ for k,_,x,y,columns in entities:
 note(d,'Hạt: một dòng nguồn mới nhất theo (platform, order_id, source_line_id). UNIQUE trên ba trường này; source_updated_at chặn bản cũ ghi đè. Không SUM số đơn theo dòng; đếm đơn theo khóa nghiệp vụ riêng.',440,860,760,135)
 note(d,'Lược bớt cột mô tả/tiền để dễ đọc. PK: khóa chính; FK: khóa ngoại; ?: cho phép NULL; N: 0..*. Có sáu dimension, cập nhật kiểu Type 1; không biểu diễn SCD2.',40,1005,1540,75)
 
-# 08 — Provenance and inventory are separate grains, not extra order dimensions.
+# 08 - Nguồn gốc dữ liệu và tồn kho là các bảng riêng (hạt khác), không phải chiều thêm của đơn.
 d=diagram('08_ERD_Ton_kho_du_bao_lich_su_va_coverage', '08 · Tồn kho, dự báo và nguồn lịch sử riêng', 'erd',
  'Chương 2 — Thiết kế dữ liệu hỗ trợ và provenance',
  'Phân biệt grain snapshot, forecast issue, historical source line và xác nhận độ phủ ngày.',
@@ -181,7 +181,7 @@ note(d,'Tồn kho: UNIQUE(product_key, date_key), kho trung tâm; không phân b
 note(d,'Dự báo: giữ model, history và provenance theo lần phát hành. Dòng lịch sử ẩn danh dùng khóa nguồn riêng; không ép order_id ẩn danh vào khóa đơn live và không bịa quan hệ FK theo SKU.',70,1090,650,165)
 note(d,'Không vẽ FK từ lịch sử hoặc coverage khi DDL không có. Coverage là xác nhận ngày độc lập với việc ngày đó có bán hàng hay không; “đã nạp” chưa tự chứng minh “nguồn đầy đủ”.',885,1230,680,95)
 
-# 09 — Evaluation and registration are an explicit, separate application pipeline.
+# 09 - Đánh giá và đăng ký mô hình là một quy trình riêng, chạy chủ động.
 d=diagram('09_Activity_Nhanh_ML_va_kiem_soat_phien_ban', '09 · Nhánh ML kích hoạt riêng và kiểm soát phiên bản', 'activity',
  'Chương 2 — Thiết kế nhánh ứng dụng; Chương 3 — Thực nghiệm dự báo',
  'Giải thích nguồn lịch sử, chống rò rỉ, baseline/WAPE đúng và việc đăng ký/triển khai là tác vụ riêng.',
@@ -195,7 +195,7 @@ note(d,'WAPE = Σ|y − ŷ| / Σ|y| × 100%. Nếu tổng actual bằng 0: WAPE 
 note(d,'Không có scheduler tự động drift → train → register → deploy đã nghiệm thu. Ingestion–ETL vẫn chạy độc lập. Vẽ sơ đồ không huấn luyện lại hoặc thay model đang phục vụ.',50,1040,390,225)
 note(d,'Độ chính xác dự báo là giới hạn ứng dụng; mục tiêu chính vẫn là pipeline đúng, có truy vết và có thể chạy lại. Các ứng viên nghiên cứu không tự trở thành model triển khai.',1050,130,410,225)
 
-# 10 — Actual webhook path is /alerts, while /events is read-back.
+# 10 - Webhook thật nhận ở /alerts; /events dùng để đọc lại.
 d=diagram('10_Sequence_Giam_sat_va_canh_bao_noi_bo', '10 · Giám sát và giao nhận cảnh báo nội bộ', 'sequence',
  'Chương 2 — Thiết kế vận hành; Chương 3 — Kiểm thử cảnh báo',
  'Phân biệt trạng thái pipeline, scrape, dashboard và giao nhận webhook; không tự thêm email/Slack.',
@@ -206,7 +206,7 @@ messages=[('p','a','GET /metrics theo chu kỳ'),('a','p','Backlog / latency / v
 for i,(a,b,label) in enumerate(messages): edge(d,a,b,label,points=[[0,225+i*60],[0,225+i*60]],kind='message',dashed=i in [1,4])
 note(d,'Các ngưỡng là chính sách demo local. Pipeline nhàn rỗi không tự thành lỗi freshness; số đo chưa có không được thay bằng 0. Alertmanager gửi tới receiver trên máy, chưa gửi cho người khác.',35,1035,1640,120)
 
-# Explicit decision/merge nodes prevent an exclusive branch being drawn as a fork.
+# Dùng nút rẽ nhánh/hợp nhánh tường minh để nhánh "hoặc" không bị vẽ thành nhánh song song.
 orders=DIAGRAMS[3]
 orders['height']=1520
 next(n for n in orders['nodes'] if n['key']=='load')['y']=1190
@@ -275,7 +275,7 @@ SPEC=dict(date='2026-11-09',scope='Pipeline end-to-end; Power BI do sinh viên t
 template=(ROOT/'scripts/design_diagrams_factory.ejs').read_text(encoding='utf-8')
 (SOURCE/'tao_so_do_bang_StarUML.ejs').write_text(template.replace('__DESIGN_SPEC_LITERAL__',json.dumps(SPEC,ensure_ascii=False)),encoding='utf-8')
 
-# Independent renderer: editable vector SVG plus high-resolution PNG.
+# Bộ vẽ riêng: xuất SVG (sửa được) và PNG độ phân giải cao.
 FONT=Path('C:/Windows/Fonts/arial.ttf')
 BOLD=Path('C:/Windows/Fonts/arialbd.ttf')
 SCALE=2

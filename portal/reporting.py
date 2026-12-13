@@ -16,6 +16,7 @@ PERIODS = {7, 30, 90, 365}
 
 @lru_cache(maxsize=1)
 def engine():
+    """Kết nối PostgreSQL (tạo một lần rồi dùng lại), đặt phiên ở chế độ chỉ đọc."""
     url = URL.create(
         "postgresql+psycopg2", username=os.getenv("POSTGRES_USER", "ecom"),
         password=os.getenv("POSTGRES_PASSWORD", "ecom_password"), host=os.getenv("POSTGRES_HOST", "localhost"),
@@ -26,11 +27,13 @@ def engine():
 
 
 def rows(sql: str, **params) -> list[dict]:
+    """Chạy truy vấn SQL có tham số, trả danh sách dòng dạng dict."""
     with engine().connect() as conn:
         return [dict(r) for r in conn.execute(text(sql), params).mappings()]
 
 
 def one(sql: str, **params) -> dict:
+    """Chạy truy vấn và trả dòng đầu tiên (dict rỗng nếu không có dòng nào)."""
     found = rows(sql, **params)
     return found[0] if found else {}
 
@@ -45,6 +48,7 @@ _PLATFORM_FILTER = "(CAST(:platform AS TEXT) IS NULL OR p.platform_code = :platf
 
 
 def check_scope(days: int, platform: str | None) -> None:
+    """Kiểm tra tham số lọc trên địa chỉ trang: kỳ báo cáo (7/30/90/365 ngày) và sàn."""
     if days not in PERIODS:
         raise ValueError("Kỳ báo cáo chỉ nhận 7, 30, 90 hoặc 365 ngày.")
     if platform is not None and platform not in PLATFORMS:
@@ -57,16 +61,19 @@ def business_today() -> date:
 
 
 def last_order_day() -> date | None:
+    """Ngày gần nhất có đơn trong data mart; mọi kỳ báo cáo tính lùi từ ngày này."""
     return one("""SELECT MAX(d.full_date) AS last FROM mart.fact_sales_order f
                   JOIN mart.dim_date d ON d.date_key = f.order_date_key""").get("last")
 
 
 def confirmed_days(start: date, end: date) -> list[date]:
+    """Các ngày trong khoảng đã được xác nhận đủ dữ liệu."""
     return [r["day"] for r in rows("""SELECT full_date AS day FROM mart.dim_date
                                       WHERE is_data_confirmed AND full_date BETWEEN :start AND :end""", start=start, end=end)]
 
 
 def overview(days: int = 30, platform: str | None = None) -> dict:
+    """Số liệu cho trang Tổng quan: doanh thu, đơn, tỷ lệ hủy theo ngày và theo sàn/danh mục/địa phương, so với kỳ trước."""
     check_scope(days, platform)
     last = last_order_day()
     if last is None:
@@ -135,6 +142,7 @@ def overview(days: int = 30, platform: str | None = None) -> dict:
 
 
 def top(items: list[dict], limit: int = 8) -> list[dict]:
+    """Các mục có doanh thu cao nhất (bỏ mục doanh thu 0)."""
     return sorted((i for i in items if i["revenue"] > 0), key=lambda i: -i["revenue"])[:limit]
 
 
@@ -167,6 +175,7 @@ def inventory_summary() -> dict:
 
 
 def freshness() -> dict:
+    """Độ mới dữ liệu: ngày xác nhận gần nhất, lần ghi đơn gần nhất, lần làm mới data mart gần nhất."""
     return one("""
         SELECT (SELECT MAX(full_date) FROM mart.dim_date WHERE is_data_confirmed) AS last_confirmed_day,
                (SELECT MAX(loaded_at) AT TIME ZONE 'UTC' FROM public.fact_orders) AS last_order_loaded_at,
@@ -175,6 +184,7 @@ def freshness() -> dict:
 
 
 def replenishment() -> dict:
+    """Đề xuất đặt hàng của lần đánh giá gần nhất cho mọi SKU (lấy từ mart.fact_replenishment_daily)."""
     items = rows("""
         SELECT p.sku, p.product_name, p.category, p.abc_class, p.xyz_class, r.on_hand, r.safety_stock::FLOAT,
                r.reorder_point::FLOAT, r.order_up_to::FLOAT, r.recommended_order_qty::FLOAT, r.lead_time_days,
@@ -191,6 +201,7 @@ def replenishment() -> dict:
 
 
 def skus_to_order() -> int:
+    """Số SKU cần đặt thêm ở lần đánh giá gần nhất (hiện cạnh tên trang ở menu)."""
     return one("""SELECT COUNT(*) AS skus FROM mart.fact_replenishment_daily WHERE recommended_order_qty > 0
                   AND evaluation_date_key = (SELECT MAX(evaluation_date_key) FROM mart.fact_replenishment_daily)""")["skus"]
 
@@ -249,6 +260,7 @@ def catalog(days: int = 30, platform: str | None = None) -> dict:
 
 
 def latest_orders(limit: int = 9) -> list[dict]:
+    """Các dòng đơn vừa vào kho gần nhất, để thấy dữ liệu đang chảy."""
     return rows("""
         SELECT f.order_id, f.platform, p.sku, p.product_name, f.quantity, f.order_status,
                f.buyer_total_amount::FLOAT AS amount, f.create_time, f.loaded_at AT TIME ZONE 'UTC' AS loaded_at
@@ -257,6 +269,7 @@ def latest_orders(limit: int = 9) -> list[dict]:
 
 
 def mart_history(limit: int = 10) -> list[dict]:
+    """Các lần làm mới data mart gần nhất và thời gian mỗi lần."""
     return rows("""SELECT refresh_id, mode, started_at, finished_at,
                           EXTRACT(EPOCH FROM finished_at - started_at)::FLOAT AS seconds
                    FROM mart.refresh_log ORDER BY refresh_id DESC LIMIT :limit""", limit=limit)

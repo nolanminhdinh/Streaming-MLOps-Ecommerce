@@ -1,4 +1,4 @@
-"""Recovery after startup Registry failure must not block readiness or race loads."""
+"""Khi Registry lỗi lúc khởi động: việc thử nạp lại mô hình không được làm treo /ready hay chạy chồng hai lần nạp."""
 import threading
 from unittest import mock
 
@@ -40,7 +40,7 @@ def test_startup_failure_recovers_without_blocking_readiness():
         assert len(calls) == 1
         clock.return_value = 105
         try:
-            # This returns while the recovery worker is deliberately blocked.
+            # Lệnh này phải trả về ngay dù luồng thử nạp lại đang bị chặn có chủ đích.
             assert main.readiness_check().status_code == 503
             assert started.wait(2)
             for _ in range(10):

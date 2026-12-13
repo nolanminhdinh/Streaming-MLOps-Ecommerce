@@ -1,4 +1,4 @@
-"""Verify report/evidence consistency and preserve a compact release record."""
+"""Kiểm tra báo cáo và bằng chứng khớp nhau, rồi lưu một bản ghi phát hành gọn."""
 from pathlib import Path
 import ast
 import hashlib
@@ -33,7 +33,7 @@ for table in new_tables:
 markdown = md.read_text(encoding="utf-8")
 assert markdown == (ROOT / "output/docx/Bao_cao_DATN_Dinh_Cong_Minh.md").read_text(encoding="utf-8")
 for relative in re.findall(r"!\[[^\]]*\]\(([^)]+)\)", markdown):
-    # Earlier illustrations may be absolute host paths; both forms are supported.
+    # Hình cũ có thể ghi đường dẫn tuyệt đối trên máy; hỗ trợ cả hai dạng.
     assert (md.parent / relative).resolve().exists(), relative
 hashes = evaluation["protocol"]["source_sha256"]
 unchanged = {p: hashlib.sha256((ROOT/p).read_bytes()).hexdigest() == expected for p, expected in hashes.items()}

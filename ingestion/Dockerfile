@@ -1,3 +1,4 @@
+# Image dùng chung cho pipeline-worker, consumer, batch-forecaster, alert-receiver, demo-web, csv-backup (mã nguồn được mount, không chép vào image).
 FROM python:3.12-slim
 WORKDIR /workspace
 COPY requirements-runtime.txt /tmp/requirements-runtime.txt

@@ -1,4 +1,4 @@
-"""Export and execute one promtool acceptance file for each pipeline alert case.
+"""Kiểm thử luật cảnh báo Prometheus bằng promtool: mỗi tình huống cảnh báo của pipeline một tệp kiểm thử.
 
 Kết quả ghi vào thư mục theo ngày chạy (mặc định output/alert-rules-<YYYY-MM-DD>/) và
 không ghi vào thư mục đã có kết quả, trừ khi có --force. Trước 16/11/2026 script ghi cố định

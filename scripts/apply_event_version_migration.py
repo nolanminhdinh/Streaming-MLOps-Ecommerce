@@ -1,4 +1,4 @@
-"""Apply only additive event-version columns to an existing warehouse."""
+"""Thêm các cột phiên bản sự kiện (03_event_versions.sql) vào kho đã có; chỉ thêm, không xóa hay sửa dữ liệu."""
 import sys
 from pathlib import Path
 

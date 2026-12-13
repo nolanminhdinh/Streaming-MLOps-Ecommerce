@@ -296,7 +296,7 @@ def evaluate_walk_forward(
             metrics["mae"], metrics["rmse"],
         )
 
-    # Main metrics pool all scored rows. Mean fold WAPE is diagnostic only.
+    # Chỉ số chính gộp mọi dòng đã chấm của tất cả các fold; trung bình WAPE từng fold chỉ để tham khảo.
     avg_metrics = aggregate_fold_metrics(fold_metrics, all_actuals, all_preds)
 
     return avg_metrics, np.array(all_actuals), np.array(all_preds)
@@ -441,7 +441,7 @@ def run_training_pipeline(
         models_to_run = ["naive", "seasonal_naive", "moving_average", "ridge", "lightgbm"]
 
     artifacts_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "data", "mlflow_artifacts"))
-    # Artifact output must not depend on optional plotting libraries being installed.
+    # Luôn tạo thư mục lưu kết quả, kể cả khi máy không cài thư viện vẽ biểu đồ.
     os.makedirs(artifacts_dir, exist_ok=True)
 
     results_table = []

@@ -1,4 +1,4 @@
-"""Build paste-ready Power Query sources from the same SQL as CSV backups."""
+"""Sinh các truy vấn Power Query (powerbi/import/*.pq) để dán vào Power BI, dùng cùng câu SQL với bản sao lưu CSV."""
 from pathlib import Path
 import sys
 

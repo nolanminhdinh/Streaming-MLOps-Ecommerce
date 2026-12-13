@@ -1,7 +1,7 @@
-"""Inspect ingestion contracts without connecting to Kafka, MinIO, or PostgreSQL.
+"""Kiểm tra hành vi của tầng thu nhận (consumer) mà không cần Kafka, MinIO hay PostgreSQL thật.
 
-Uses in-memory clients and records both verified behavior and reproduced risks.
-Run from the repository root with the project's Python dependencies available.
+Dùng client giả trong bộ nhớ; ghi lại cả hành vi đã kiểm chứng và các rủi ro tái hiện được.
+Chạy từ thư mục gốc của repo, với đủ thư viện Python của dự án.
 """
 import io
 import json

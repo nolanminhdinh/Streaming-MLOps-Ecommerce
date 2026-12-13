@@ -1,17 +1,13 @@
-"""
-transform.py
--------------
-Tầng Transform: làm sạch dữ liệu thô từ MinIO, chuẩn hóa khóa dimension,
-và chuẩn bị DataFrame sẵn sàng để load vào Star Schema.
+"""Bước 2 của ETL (Transform): đưa đơn của hai sàn về cùng một cấu trúc và làm sạch.
 
-Các bước xử lý:
-  1. Chuẩn hóa cột chung (unify Shopee + TikTok vào 1 schema).
-  2. Xử lý missing values và outliers.
-  3. Chuẩn hóa khóa dimension (SKU, shop, địa lý, thanh toán, ĐVVC).
-  4. Tính toán measures chuẩn (subtotal, buyer_total_amount, ...).
-  5. Kiểm tra data quality.
-
-Tuần 3: Tầng Transform của pipeline ETL.
+Hai việc chính:
+  1. unify_schema: Shopee và TikTok đặt tên cột khác nhau (ví dụ order_sn / order_id,
+     item_sku / seller_sku). Hàm này đổi mỗi dòng sang một bộ cột chung, kèm mã dòng nguồn,
+     thời điểm cập nhật ở nguồn, tệp gốc và kết quả kiểm tra hợp đồng dữ liệu.
+  2. clean_data: đổi kiểu số và thời gian, đổi giờ về giờ Việt Nam, đánh dấu giá trị sai kiểu
+     (cột _invalid_...), chuẩn hóa chữ, và (khi được yêu cầu) bỏ dòng trùng.
+Trong pipeline thật (pipeline.py), clean_data chạy với preserve_invalid=True: không bỏ dòng nào
+ở bước này, để mọi dòng đều đi qua kiểm định và dòng sai được cách ly kèm lý do.
 """
 
 import logging
@@ -25,14 +21,18 @@ from warehouse.etl.contracts import check_order_contract, safe_scalar_source
 
 logger = logging.getLogger("etl.transform")
 
-# Múi giờ nghiệp vụ: ngày bán hàng, ngày Mega-sale, Dim_Dates đều tính theo giờ Việt Nam.
-# Timestamp gốc (ISO có offset, hoặc naive được coi là UTC) được quy đổi về múi giờ này
-# rồi bỏ tz trước khi nạp vào cột TIMESTAMP của PostgreSQL.
+# Múi giờ nghiệp vụ: ngày bán hàng, ngày sale đôi, bảng ngày Dim_Dates đều tính theo giờ Việt Nam.
+# Thời gian gốc (có ghi múi giờ, hoặc không ghi thì coi là UTC) được đổi sang giờ Việt Nam rồi bỏ phần
+# múi giờ trước khi ghi vào cột TIMESTAMP của PostgreSQL.
 BUSINESS_TZ = os.getenv("BUSINESS_TZ", "Asia/Ho_Chi_Minh")
 
 
 def source_line_key(row):
-    """Prefer an upstream order-line ID; legacy feeds have one line per SKU."""
+    """Mã dòng hàng trong đơn (một đơn có thể có nhiều dòng, mỗi dòng một sản phẩm).
+
+    Ưu tiên mã dòng do nguồn cung cấp (order_line_id, line_id, source_line_id). Nguồn cũ không có
+    mã dòng thì mỗi SKU là một dòng, nên dùng "sku:<mã SKU>". Không xác định được thì trả về None.
+    """
     for field in ("order_line_id", "line_id", "source_line_id"):
         value = row.get(field)
         if value is not None and pd.notna(value) and str(value).strip():
@@ -44,38 +44,38 @@ def source_line_key(row):
 
 
 def deduplicate_lines(df):
+    """Bỏ dòng trùng (cùng mã đơn, mã dòng, sàn), giữ bản cập nhật mới nhất; trả về (bảng, số dòng đã bỏ)."""
     if "source_updated_at" in df:
         df = df.sort_values("source_updated_at", kind="stable", na_position="first")
     keys = ["order_id", "source_line_id"]
     if "platform" in df:
         keys.append("platform")
-    # Invalid identities must reach validation individually, not disappear as duplicates.
+    # Dòng thiếu mã (đơn, dòng hoặc sàn) không bị coi là trùng nhau: chúng phải đi riêng tới bước kiểm định
+    # để bị cách ly kèm lý do, thay vì biến mất như dòng trùng.
     identified = df[keys].notna().all(axis=1)
     duplicate = identified & df.duplicated(subset=keys, keep="last")
     return df.loc[~duplicate].copy(), int(duplicate.sum())
 
 
 # ─────────────────────────────────────────────────────────────
-# 1. UNIFY SCHEMA — Shopee + TikTok → Common Schema
+# 1. ĐƯA HAI SÀN VỀ CÙNG CẤU TRÚC CỘT
 # ─────────────────────────────────────────────────────────────
 
 def unify_schema(df: pd.DataFrame) -> pd.DataFrame:
-    """
-    Chuẩn hóa cột từ Shopee và TikTok thành schema chung cho Fact_Orders.
+    """Đổi mỗi dòng đơn thô (Shopee hoặc TikTok) sang bộ cột chung dùng cho Fact_Orders.
 
-    Mapping:
-      - order_id: order_sn (Shopee) | order_id (TikTok)
-      - sku: item_sku (Shopee) | seller_sku (TikTok)
-      - product_name: item_name (Shopee) | product_name (TikTok)
-      - create_time: create_time (Shopee) | created_time (TikTok)
-      - ...
+    Ví dụ ghép cột (Shopee | TikTok -> cột chung):
+      order_sn | order_id -> order_id;  item_sku | seller_sku -> sku;
+      item_name | product_name -> product_name;  create_time | created_time -> create_time.
+    Mỗi dòng kết quả có thêm: source_line_id (mã dòng), source_updated_at (lúc cập nhật ở nguồn),
+    source_object / source_row (tệp và dòng gốc), raw_payload (bản gốc) và contract_errors.
     """
     if df.empty:
         return df
 
-    # Xác định platform
+    # Xác định sàn. Thường cột _platform đã có (lấy từ đường dẫn tệp); nếu không thì đoán:
+    # có cột order_sn là Shopee, chỉ có order_id là TikTok.
     if "_platform" not in df.columns:
-        # Heuristic: nếu có order_sn → Shopee, có order_id → TikTok
         if "order_sn" in df.columns:
             df["_platform"] = "shopee"
         elif "order_id" in df.columns and "order_sn" not in df.columns:
@@ -85,13 +85,14 @@ def unify_schema(df: pd.DataFrame) -> pd.DataFrame:
 
     unified_rows = []
 
-    # Dùng to_dict('records') thay vì df.iterrows() để tăng tốc gấp hàng trăm lần
+    # Duyệt từng dòng dưới dạng dict (nhanh hơn nhiều so với df.iterrows()).
     records = df.to_dict(orient="records")
     for source_row in records:
         row = safe_scalar_source(source_row)
         platform = row.get("_platform", "unknown")
         contract_errors = check_order_contract(source_row, platform)
 
+        # Sàn không xác định: chỉ giữ vài cột cơ bản; dòng này sẽ bị cách ly vì INVALID_PLATFORM.
         if platform == "shopee":
             unified = _unify_shopee_row(row)
         elif platform == "tiktok":
@@ -114,33 +115,40 @@ def unify_schema(df: pd.DataFrame) -> pd.DataFrame:
 
 
 def _present_text(value):
-    """Chuỗi đã strip, hoặc None khi thiếu. Lô trộn Shopee + TikTok làm cột của sàn kia thành NaN,
-    mà `NaN or x` trả về NaN (NaN là truthy) — lỗi này từng dồn mọi đơn TikTok vào shop_id rỗng (16/11/2026)."""
+    """Chuỗi đã bỏ khoảng trắng hai đầu, hoặc None nếu thiếu.
+
+    Cần hàm này vì trong lô trộn Shopee + TikTok, cột của sàn kia mang giá trị NaN, mà trong Python
+    `NaN or x` vẫn trả về NaN (NaN được coi là "đúng"). Lỗi này từng làm mọi đơn TikTok bị gán
+    mã cửa hàng rỗng (16/11/2026).
+    """
     if value is None or (not isinstance(value, (dict, list, tuple, set)) and pd.isna(value)):
         return None
     text_value = str(value).strip()
     return text_value or None
 
 
+# Tên phương thức thanh toán được hiểu là thu tiền khi giao hàng (COD).
 COD_METHODS = {"cod", "cash on delivery", "thanh toán khi nhận hàng"}
 
 
 def _is_cod(flag, payment_method) -> bool:
-    """Đơn thu tiền khi giao: theo cờ của sàn (`cod` ở Shopee, `is_cod` ở TikTok Shop) hoặc tên phương thức thanh toán.
+    """Đơn có phải thu tiền khi giao (COD) không: xét cờ của sàn (`cod` ở Shopee, `is_cod` ở TikTok Shop)
+    hoặc tên phương thức thanh toán.
 
-    Bộ kiểm định cần cờ này vì đơn COD giao trước, thu tiền sau."""
+    Bộ kiểm định cần cờ này vì đơn COD giao hàng trước rồi mới thu tiền.
+    """
     return ((_present_text(flag) or "").lower() in {"true", "1", "1.0", "t"}
             or (_present_text(payment_method) or "").lower() in COD_METHODS)
 
 
 def _unify_shopee_row(row: dict | pd.Series) -> dict:
-    """Chuyển 1 row Shopee → schema chung."""
+    """Đổi một dòng đơn Shopee sang bộ cột chung."""
     return {
         "order_id": row.get("order_sn"),
         "platform": "shopee",
         "sku": row.get("item_sku"),
         "product_name": row.get("item_name"),
-        "category": row.get("model_name"),  # model_name lưu category trong simulator
+        "category": row.get("model_name"),  # bộ sinh dữ liệu ghi ngành hàng vào cột model_name
         "shop_id": _present_text(row.get("shop_id")) or "",
         "shop_name": row.get("shop_name"),
         "order_status": row.get("order_status"),
@@ -162,7 +170,7 @@ def _unify_shopee_row(row: dict | pd.Series) -> dict:
         "transaction_fee": row.get("transaction_fee", 0),
         "shipping_fee": row.get("actual_shipping_fee", 0),
         "original_shipping": row.get("estimated_shipping_fee", 0),
-        "tax_amount": 0,  # Shopee không tách thuế riêng
+        "tax_amount": 0,  # đơn Shopee không tách riêng tiền thuế
         "payment_method": row.get("payment_method"),
         "is_cod": _is_cod(row.get("cod"), row.get("payment_method")),
         "carrier_name": row.get("shipping_carrier"),
@@ -181,22 +189,22 @@ def _unify_shopee_row(row: dict | pd.Series) -> dict:
 
 
 def _optional_amount(value):
-    """Missing fees default to zero; malformed supplied fees reach quarantine."""
+    """Phí không có thì tính là 0; phí có nhưng sai kiểu thì thành NaN để bước kiểm định cách ly dòng đó."""
     if isinstance(value, (dict, list, tuple, set)):
         return float("nan")
     return 0 if value is None or pd.isna(value) else pd.to_numeric(value, errors="coerce")
 
 
 def _unify_tiktok_row(row: dict | pd.Series) -> dict:
-    """Chuyển 1 row TikTok → schema chung."""
+    """Đổi một dòng đơn TikTok Shop sang bộ cột chung."""
     return {
         "order_id": row.get("order_id"),
         "platform": "tiktok",
         "sku": row.get("seller_sku"),
         "product_name": row.get("product_name"),
-        "category": None,  # TikTok không có category trong simulator hiện tại
-        # Simulator/source TikTok hiện cung cấp shop_name thay vì shop_id.
-        # Dùng tên shop làm business key ổn định để khớp seed_dim_tables và load.py.
+        "category": None,  # đơn TikTok mô phỏng không có ngành hàng
+        # Đơn TikTok có tên cửa hàng nhưng không có mã cửa hàng, nên dùng tên làm mã để nhận diện
+        # cửa hàng (khớp với scripts/seed_dim_tables.py và load.py).
         "shop_id": _present_text(row.get("shop_id")) or _present_text(row.get("shop_name")) or "",
         "shop_name": row.get("shop_name"),
         "order_status": row.get("order_status"),
@@ -209,7 +217,7 @@ def _unify_tiktok_row(row: dict | pd.Series) -> dict:
         "buyer_total_amount": row.get("total_amount", 0),
         "seller_discount": row.get("seller_discount", 0),
         "platform_discount": row.get("platform_discount", 0),
-        "voucher_total": 0,  # TikTok tách discount khác, không dùng voucher
+        "voucher_total": 0,  # TikTok ghi giảm giá ở các cột khác, không có voucher riêng
         "commission_fee": 0,
         "service_fee": 0,
         "transaction_fee": 0,
@@ -224,7 +232,7 @@ def _unify_tiktok_row(row: dict | pd.Series) -> dict:
         "city": row.get("city_town"),
         "district": row.get("district"),
         "country": "VN",
-        "weight_kg": None,  # TikTok không track weight trong simulator
+        "weight_kg": None,  # đơn TikTok mô phỏng không có khối lượng
         "create_time": row.get("created_time"),
         "pay_time": row.get("paid_time"),
         "shipped_time": row.get("shipped_time"),
@@ -234,20 +242,19 @@ def _unify_tiktok_row(row: dict | pd.Series) -> dict:
 
 
 # ─────────────────────────────────────────────────────────────
-# 2. DATA CLEANING
+# 2. LÀM SẠCH DỮ LIỆU
 # ─────────────────────────────────────────────────────────────
 
 def clean_data(df: pd.DataFrame, return_report: bool = False, preserve_invalid: bool = False):
-    """
-    Làm sạch dữ liệu: xử lý missing values, outliers, duplicates.
+    """Làm sạch bảng đơn đã đưa về cấu trúc chung.
 
-    Args:
-        df: DataFrame đầu vào.
-        return_report: Nếu True trả về (cleaned_df, report). Mặc định False trả về cleaned_df.
-        preserve_invalid: Normalize only; production ETL validates every row before deduplication.
-
-    Returns:
-        pd.DataFrame (hoặc tuple[pd.DataFrame, dict] nếu return_report=True).
+    Tham số:
+        df: bảng đầu vào (kết quả của unify_schema).
+        return_report: True thì trả về (bảng, báo cáo); False thì chỉ trả về bảng.
+        preserve_invalid: True thì CHỈ chuẩn hóa, không bỏ dòng nào (cách pipeline thật dùng: mọi dòng
+                          đều qua kiểm định trước, sau đó mới bỏ trùng). False thì bỏ luôn dòng trùng,
+                          thiếu mã, số lượng ngoài 1-100, giá âm (cách dùng cũ, còn trong vài script và test).
+    Báo cáo ghi số dòng ban đầu, số dòng bị bỏ theo từng lý do và tỷ lệ giữ lại.
     """
     if df.empty:
         return (df, {}) if return_report else df
@@ -259,16 +266,16 @@ def clean_data(df: pd.DataFrame, return_report: bool = False, preserve_invalid: 
     report = {"original_rows": original_count, "duplicates_removed": 0,
               "missing_key_removed": 0, "quantity_outliers_removed": 0, "price_outliers_removed": 0}
 
-    # Line identity belongs to an order and platform. Invalid rows must be validated first in ETL.
+    # Bỏ dòng trùng theo (mã đơn, mã dòng, sàn). Trong pipeline thật bước này để sau kiểm định.
     if not preserve_invalid:
         df, report["duplicates_removed"] = deduplicate_lines(df)
 
-    # 2b. Loại bỏ rows thiếu order_id hoặc sku
+    # Bỏ dòng thiếu mã đơn hoặc SKU (chỉ khi không giữ dòng sai).
     if not preserve_invalid:
         df = df.dropna(subset=["order_id", "sku"])
         report["missing_key_removed"] = original_count - report["duplicates_removed"] - len(df)
 
-    # 2c. Xử lý missing values
+    # Đổi các cột tiền và số lượng sang kiểu số.
     numeric_cols = [
         "quantity", "original_price", "subtotal", "buyer_total_amount",
         "seller_discount", "platform_discount", "voucher_total",
@@ -278,22 +285,24 @@ def clean_data(df: pd.DataFrame, return_report: bool = False, preserve_invalid: 
     for col in numeric_cols:
         if col in df.columns:
             converted = pd.to_numeric(df[col], errors="coerce")
-            # An absent optional fee defaults to zero; a supplied malformed value stays invalid.
+            # Phí không bắt buộc mà bỏ trống thì tính là 0; có giá trị nhưng sai kiểu thì giữ NaN để bị cách ly.
             optional = col not in ("quantity", "original_price", "subtotal", "buyer_total_amount")
             df[col] = converted.mask(df[col].isna(), 0) if optional else converted
+    # Giá sau giảm được phép bỏ trống, nhưng có giá trị mà không đọc được thành số thì đánh dấu sai kiểu.
     if "discounted_price" in df:
         converted = pd.to_numeric(df["discounted_price"], errors="coerce")
         df["_invalid_discounted_price"] = df["discounted_price"].notna() & converted.isna()
         df["discounted_price"] = converted
-    # A malformed component must not turn into an absent optional total (zero).
+    # Tổng voucher = voucher người bán + voucher sàn. Nếu một thành phần sai kiểu, đánh dấu cả tổng là sai
+    # để không bị hiểu nhầm thành "không có voucher" (0).
     if "raw_payload" in df:
         df["_invalid_voucher_total"] = df["raw_payload"].map(
             lambda row: any(pd.isna(_optional_amount(row.get(key)))
                             for key in ("voucher_from_seller", "voucher_from_shopee")))
 
-    # 2d. Xử lý outliers (quantity và price)
+    # Bỏ dòng có số lượng hoặc giá ngoài khoảng hợp lý (chỉ khi không giữ dòng sai).
     if "quantity" in df.columns and not preserve_invalid:
-        # Giới hạn quantity hợp lý: 1-100
+        # Số lượng hợp lý: 1-100
         before_outlier = len(df)
         df = df[(df["quantity"] >= 1) & (df["quantity"] <= 100)]
         report["quantity_outliers_removed"] = before_outlier - len(df)
@@ -304,13 +313,16 @@ def clean_data(df: pd.DataFrame, return_report: bool = False, preserve_invalid: 
         df = df[df["original_price"] >= 0]
         report["price_outliers_removed"] = before_price - len(df)
 
-    # 2e. Parse timestamps → quy đổi về giờ nghiệp vụ (naive local time)
+    # Đọc các cột thời gian và đổi sang giờ Việt Nam (bỏ phần múi giờ). Giá trị có mà không đọc được
+    # thì đánh dấu ở cột _invalid_<tên cột> để bước kiểm định gắn lỗi.
     timestamp_cols = ["create_time", "pay_time", "shipped_time", "completed_time", "cancel_time", "source_updated_at"]
     for col in timestamp_cols:
         if col in df.columns:
             ts = pd.to_datetime(df[col], format="mixed", errors="coerce", utc=True)
             df["_invalid_" + col] = df[col].notna() & ts.isna()
             df[col] = ts.dt.tz_convert(BUSINESS_TZ).dt.tz_localize(None)
+    # Nguồn không gửi lúc cập nhật thì lấy mốc muộn nhất trong vòng đời đơn (tạo, trả tiền, gửi, hoàn tất,
+    # hủy) làm thời điểm cập nhật; dùng để chọn bản mới nhất khi một đơn được gửi nhiều lần.
     lifecycle = [col for col in timestamp_cols[:-1] if col in df]
     if lifecycle:
         inferred = df[lifecycle].max(axis=1)
@@ -319,13 +331,13 @@ def clean_data(df: pd.DataFrame, return_report: bool = False, preserve_invalid: 
         else:
             df["source_updated_at"] = df["source_updated_at"].fillna(inferred)
 
-    # Ngày đặt hàng theo giờ nghiệp vụ → dùng để lookup Dim_Dates.date_key khi load.
-    # (Trước đây chỉ transform() thêm cột này, còn pipeline.py gọi thẳng clean_data()
-    #  nên Fact_Orders.date_key luôn NULL.)
+    # Ngày đặt hàng (giờ Việt Nam), dùng để tìm khóa ngày trong Dim_Dates khi ghi vào kho.
+    # (Trước đây chỉ transform() thêm cột này, mà pipeline.py gọi thẳng clean_data(), nên khóa ngày
+    #  trong Fact_Orders từng luôn rỗng.)
     if "create_time" in df.columns:
         df["order_date"] = df["create_time"].dt.date
 
-    # 2f. Chuẩn hóa text
+    # Chuẩn hóa chữ: trạng thái viết hoa; đánh dấu đơn bị hủy; bỏ khoảng trắng thừa.
     if "order_status" in df.columns:
         df["order_status"] = df["order_status"].astype("string").str.upper().str.strip()
         df["is_cancelled"] = df["order_status"].isin(["CANCELLED", "IN_CANCEL", "CANCEL_REQUESTED"])
@@ -353,7 +365,7 @@ def clean_data(df: pd.DataFrame, return_report: bool = False, preserve_invalid: 
 
 
 def generate_quality_report(raw_df: pd.DataFrame, clean_df: pd.DataFrame) -> dict:
-    """Tạo báo cáo chất lượng đối chiếu trước vs sau clean theo chuẩn ĐATN."""
+    """Báo cáo ngắn so sánh trước và sau khi làm sạch: số dòng ban đầu, còn lại, trùng, đã bỏ, tỷ lệ giữ lại."""
     orig_len = len(raw_df) if raw_df is not None else 0
     clean_len = len(clean_df) if clean_df is not None else 0
     dup_removed = clean_df.attrs.get("quality_report", {}).get("duplicates_removed", 0) if clean_df is not None else 0
@@ -368,26 +380,21 @@ def generate_quality_report(raw_df: pd.DataFrame, clean_df: pd.DataFrame) -> dic
 
 
 # ─────────────────────────────────────────────────────────────
-# 3. MAIN TRANSFORM
+# 3. GỘP HAI BƯỚC TRÊN
 # ─────────────────────────────────────────────────────────────
 
 def transform(raw_df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
-    """
-    Pipeline transform chính: unify schema → clean data.
+    """Chạy unify_schema rồi clean_data (chế độ bỏ dòng sai); trả về (bảng đã làm sạch, báo cáo).
 
-    Args:
-        raw_df: DataFrame thô từ extract.
-
-    Returns:
-        (transformed_df, quality_report)
+    Dùng cho các script và chạy thử; pipeline thật (pipeline.py) gọi từng bước riêng.
     """
     logger.info("Bắt đầu Transform: %d rows", len(raw_df))
 
-    # Step 1: Unify schema
+    # Bước 1: đưa về cấu trúc chung
     unified_df = unify_schema(raw_df)
     logger.info("Unify schema: %d rows", len(unified_df))
 
-    # Step 2: Clean data
+    # Bước 2: làm sạch
     clean_df, report = clean_data(unified_df, return_report=True)
 
     logger.info("Transform hoàn tất: %d rows sẵn sàng để load", len(clean_df))
@@ -396,7 +403,7 @@ def transform(raw_df: pd.DataFrame) -> tuple[pd.DataFrame, dict]:
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
-    # Test với dữ liệu mẫu
+    # Chạy thử với dữ liệu hôm nay trên MinIO.
     from extract import extract
     from datetime import timezone
 

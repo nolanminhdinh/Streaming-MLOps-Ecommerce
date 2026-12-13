@@ -1,4 +1,4 @@
-"""Standard ReportLab charts exported as SVG; no plotting dependency installation."""
+"""Vẽ biểu đồ so sánh baseline bằng ReportLab, xuất SVG; không cần cài thêm thư viện vẽ."""
 from pathlib import Path
 import json
 

@@ -1,4 +1,4 @@
-"""Build a portable results index and preserve every test attempt, including failures."""
+"""Dựng trang mục lục kết quả nghiệm thu (mang đi được) và giữ lại mọi lần thử, kể cả lần thất bại."""
 from datetime import datetime,timezone
 import csv
 import hashlib

@@ -1,3 +1,4 @@
+// Trang Power BI (#/power-bi): đường dẫn tệp báo cáo PBIP, các trang của báo cáo, và lịch sử làm mới data mart mà Power BI đọc.
 import { action, api, card, copy, day, dec, fill, h, head, num, stamp, strip, table } from './core.js';
 import { columns } from './charts.js';
 

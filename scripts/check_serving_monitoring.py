@@ -1,7 +1,7 @@
-"""Inspect serving and monitoring without train, reload, or configuration updates.
+"""Kiểm tra dịch vụ dự báo và giám sát mà không huấn luyện, không nạp lại mô hình, không đổi cấu hình.
 
-Replays one forecast already present in the audit table, when available; the API
-may attempt its normal idempotent forecast audit insert. Reports row counts.
+Gọi lại một dự báo đã có trong bảng lưu dự báo (nếu có); API có thể ghi lưu như bình thường nhưng vì trùng khóa
+nên không thêm dòng. Báo số dòng trước và sau.
 """
 import argparse
 from datetime import date
@@ -57,7 +57,7 @@ def offline():
     with patch.object(ModelManager, "_load_model_candidate", return_value=None):
         loaded = manager.load_model()
     assert loaded is False and manager.model is marker
-    # This formula helper has no need to construct a real manager/repository.
+    # Hàm công thức này không cần tạo đối tượng quản lý mô hình hay kết nối kho thật.
     service = object.__new__(InventoryService)
     ss, rop = service.calculate_policy(0, 0)
     assert (ss, rop) == (1, 2)

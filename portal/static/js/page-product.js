@@ -1,3 +1,5 @@
+// Trang Sản phẩm (#/san-pham/<SKU>): bán, tồn, dự báo và đề xuất đặt hàng của một SKU; không chọn SKU thì hiện bảng
+// so sánh mọi sản phẩm (page-catalog.js). API: /api/products, /api/product.
 import { URGENCY_TONE, api, card, day, dec, fill, h, money, num, pct, platformName, productHref, stamp, stat, strip, table, tag } from './core.js';
 import { bullet, columns, lines } from './charts.js';
 import { SERIES, change, fillDays, readScope, scopeBar, scopeQuery, view, weekly } from './period.js';

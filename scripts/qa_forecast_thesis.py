@@ -1,4 +1,4 @@
-"""Rasterize the native Word PDF and locate revised content for visual review."""
+"""Vẽ các trang PDF xuất từ Word thành ảnh và tìm vị trí nội dung đã sửa để xem lại bằng mắt."""
 from pathlib import Path
 import json
 import argparse

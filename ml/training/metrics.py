@@ -130,11 +130,12 @@ def calculate_all_metrics(y_true: Sequence[float], y_pred: Sequence[float]) -> D
 
 
 def aggregate_fold_metrics(fold_metrics, actuals, predictions):
-    """Pool every scored pair; never turn undefined fold percentages into zeros.
+    """Gộp kết quả của mọi fold (đợt kiểm tra) thành một bộ chỉ số chung.
 
-    The principal WAPE uses the total absolute error / total actual across
-    all folds, including absolute errors in folds whose actuals are all zero.
-    A mean of *defined* fold WAPEs is retained only as a named diagnostic.
+    WAPE chính = tổng sai số tuyệt đối / tổng số bán thực tế, cộng trên tất cả các fold
+    (kể cả fold có số bán thực tế toàn 0, sai số của fold đó vẫn được tính).
+    Fold không tính được WAPE (tổng thực tế = 0) không bị coi là 0. Trung bình WAPE của
+    các fold tính được chỉ giữ lại để tham khảo (mean_fold_wape).
     """
     if not fold_metrics:
         raise ValueError("No scored folds are available for evaluation.")

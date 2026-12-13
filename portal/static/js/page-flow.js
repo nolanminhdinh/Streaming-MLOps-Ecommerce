@@ -1,3 +1,5 @@
+// Trang Luồng dữ liệu (#/luong-du-lieu): Kafka -> MinIO -> ETL -> kho theo thời gian thực (lag, tệp chờ, các mẻ ETL,
+// đơn vừa vào kho), xem thử tệp trong kho thô, và bật/tắt bộ phát đơn mô phỏng. API: /api/flow, /api/lake/object, /api/simulator/*.
 import { action, ago, api, card, clock, day, dec, dialog, empty, fill, h, head, money, num, platformName, productHref, seconds, stamp, table, tag, ticker, toast } from './core.js';
 import { bars, columns, lines, split } from './charts.js';
 

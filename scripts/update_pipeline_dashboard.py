@@ -1,4 +1,4 @@
-"""Add operational pipeline panels to the existing Grafana provisioning file."""
+"""Thêm các panel vận hành pipeline vào tệp dashboard Grafana (monitoring/grafana/provisioning) hiện có."""
 import json
 from pathlib import Path
 

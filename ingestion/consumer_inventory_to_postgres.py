@@ -1,18 +1,19 @@
-"""
-consumer_inventory_to_postgres.py
----------------------------------
-Kafka Consumer: đọc ảnh chụp tồn kho từ topic `inventory.logs` (do producer.py phát định kỳ)
-và upsert vào bảng `Fact_Inventory_Daily` trên PostgreSQL.
+"""Consumer tồn kho: đọc ảnh chụp tồn kho từ Kafka và ghi thẳng vào kho dữ liệu PostgreSQL.
 
-Mỗi SKU giữ đúng 1 dòng / ngày (unique index `uq_fact_inventory_product_date`):
-snapshot mới hơn trong cùng ngày ghi đè snapshot cũ → bảng luôn phản ánh tồn kho
-mới nhất, là nguồn `current_stock` cho API /inventory/reorder-alert.
+Vị trí trong luồng: producer.py (hoặc cổng điều hành) -> Kafka topic `inventory.logs` -> tệp này
+-> bảng `Fact_Inventory_Daily`. Khác với đơn hàng, tồn kho không đi qua MinIO vì mỗi bản tin
+đã là trạng thái cuối cùng của một SKU, chỉ cần kiểm tra rồi ghi.
 
-Offset Kafka chỉ được commit sau khi transaction PostgreSQL thành công (at-least-once,
-upsert idempotent nên đọc lại không gây trùng).
+Quy tắc ghi:
+  - Mỗi SKU chỉ có 1 dòng cho mỗi ngày. Ảnh chụp mới hơn trong cùng ngày ghi đè ảnh cũ,
+    nên bảng luôn là tồn kho mới nhất; ảnh chụp CŨ HƠN đến muộn thì bị bỏ qua.
+    Bảng này là nguồn "tồn kho hiện tại" cho API /inventory/reorder-alert và đề xuất đặt hàng.
+  - Bản tin sai (thiếu SKU, số âm, thời gian không đọc được...) được đưa vào khu cách ly trên
+    MinIO (quarantine/inventory) kèm lý do, không ghi vào kho.
+  - Chỉ báo Kafka "đã đọc xong" sau khi giao dịch PostgreSQL thành công. Nếu đọc lại một bản tin
+    thì kết quả vẫn như cũ (ghi lại cùng giá trị), nên không sinh dòng trùng.
 
-Chạy:
-  python ingestion/consumer_inventory_to_postgres.py
+Chạy riêng: python ingestion/consumer_inventory_to_postgres.py (thường do pipeline-worker khởi động).
 """
 
 import json
@@ -40,6 +41,7 @@ load_dotenv()
 KAFKA_BOOTSTRAP_SERVERS = os.getenv("KAFKA_BOOTSTRAP_SERVERS_HOST", "localhost:29092")
 TOPIC_INVENTORY = os.getenv("KAFKA_TOPIC_INVENTORY", "inventory.logs")
 BUSINESS_TZ = os.getenv("BUSINESS_TZ", "Asia/Ho_Chi_Minh")
+# Ghi một lượt khi gom đủ 200 bản tin hoặc sau 10 giây.
 BATCH_SIZE = int(os.getenv("INVENTORY_CONSUMER_BATCH_SIZE", "200"))
 BATCH_TIMEOUT_SEC = int(os.getenv("INVENTORY_CONSUMER_BATCH_TIMEOUT", "10"))
 
@@ -54,12 +56,14 @@ _running = True
 
 
 def _signal_handler(sig, frame):
+    """Được gọi khi nhận tín hiệu dừng: hạ cờ _running để vòng lặp ghi nốt rồi thoát."""
     global _running
     logger.info("Nhận tín hiệu dừng (%s), đang ghi batch cuối...", sig)
     _running = False
 
 
 def build_consumer(retries: int = 5, retry_delay: float = 3.0) -> KafkaConsumer:
+    """Kết nối Kafka để đọc topic tồn kho (nhóm đọc inventory-postgres-writer-group, tự commit sau khi ghi DB)."""
     for attempt in range(1, retries + 1):
         try:
             consumer = KafkaConsumer(
@@ -80,15 +84,19 @@ def build_consumer(retries: int = 5, retry_delay: float = 3.0) -> KafkaConsumer:
 
 
 def prepare_snapshots(records: list[dict]) -> pd.DataFrame:
-    """
-    Chuẩn hóa batch snapshot: quy đổi thời điểm chụp về ngày nghiệp vụ và
-    giữ snapshot mới nhất cho mỗi (sku, ngày).
+    """Kiểm tra và chuẩn hóa một nhóm ảnh chụp tồn kho trước khi ghi.
+
+    - Bắt buộc có sku, loaded_at (lúc chụp) và stock_on_hand; chuỗi không được dài hơn cột trong kho.
+    - Các cột số lượng phải là số nguyên không âm; lead_time_days tối thiểu 1 ngày.
+    - Đổi lúc chụp sang giờ Việt Nam để lấy ngày; trong cùng một (SKU, ngày) chỉ giữ ảnh chụp mới nhất.
+    Dữ liệu sai thì báo ValueError (nơi gọi sẽ đưa bản tin vào khu cách ly).
     """
     df = pd.DataFrame(records)
     if df.empty:
         return pd.DataFrame()
     if not {"sku", "loaded_at", "stock_on_hand"}.issubset(df.columns):
         raise ValueError("Inventory snapshot requires sku, loaded_at and stock_on_hand")
+    # Độ dài tối đa theo cột trong bảng của kho.
     for column, limit in (("sku", 50), ("product_name", 500), ("category", 100)):
         if column in df and df[column].dropna().astype(str).str.len().gt(limit).any():
             raise ValueError(f"Inventory field exceeds warehouse limit: {column}")
@@ -96,6 +104,7 @@ def prepare_snapshots(records: list[dict]) -> pd.DataFrame:
     ts = pd.to_datetime(df["loaded_at"], format="mixed", errors="coerce", utc=True)
     if ts.isna().any() or df["sku"].isna().any() or df["sku"].astype(str).str.strip().eq("").any():
         raise ValueError("Inventory snapshot has invalid sku or loaded_at; offset must not be committed")
+    # stock_on_hand luôn phải hợp lệ; các cột còn lại được phép bỏ trống, nhưng nếu có thì phải hợp lệ.
     for column in ("stock_on_hand", "safety_stock", "reorder_point", "incoming_stock", "lead_time_days"):
         if column in df:
             numbers = pd.to_numeric(df[column], errors="coerce")
@@ -123,7 +132,11 @@ def prepare_snapshots(records: list[dict]) -> pd.DataFrame:
 
 
 def upsert_inventory(engine, df: pd.DataFrame) -> int:
-    """Upsert Dim_Products (nếu SKU mới) và Fact_Inventory_Daily trong 1 transaction."""
+    """Ghi các ảnh chụp đã kiểm tra vào kho trong một giao dịch; trả về số dòng thực sự được ghi.
+
+    Thêm SKU mới vào Dim_Products nếu chưa có, rồi chèn hoặc cập nhật Fact_Inventory_Daily theo
+    (sản phẩm, ngày). Chỉ cập nhật khi ảnh chụp mới có thời điểm chụp không cũ hơn dòng đang có.
+    """
     if df.empty:
         return 0
 
@@ -155,13 +168,15 @@ def upsert_inventory(engine, df: pd.DataFrame) -> int:
 
     with engine.begin() as conn:
         ensure_dim_dates(conn, df["snapshot_date"].tolist())
-        # SKU chưa từng có đơn hàng vẫn phải có product_key để lưu tồn kho
+        # SKU chưa từng có đơn hàng vẫn cần một dòng trong Dim_Products (để có product_key) mới lưu được tồn kho.
         conn.execute(text("""
             INSERT INTO Dim_Products (sku, product_name, category)
             VALUES (:sku, :name, :cat)
             ON CONFLICT (sku) DO NOTHING
         """), products)
 
+        # Chèn mới, hoặc nếu (sản phẩm, ngày) đã có thì cập nhật. Điều kiện WHERE ở cuối ngăn ảnh chụp cũ
+        # đến muộn ghi đè ảnh chụp mới hơn.
         result = conn.execute(text("""
             INSERT INTO Fact_Inventory_Daily (product_key, date_key, stock_on_hand, safety_stock, reorder_point, snapshot_at,
                                               lead_time_days, incoming_stock, restock_eta)
@@ -189,7 +204,11 @@ def upsert_inventory(engine, df: pd.DataFrame) -> int:
 
 
 def flush_inventory_batch(engine, records, quarantine_client=None):
-    """Persist every invalid snapshot before committing offsets for a mixed batch."""
+    """Ghi một lượt bản tin tồn kho: kiểm tra từng bản tin, bản tin sai vào khu cách ly, bản tin đúng vào kho.
+
+    Bản tin sai được lưu vào MinIO trước, rồi mới ghi phần đúng; nhờ vậy khi offset Kafka được commit
+    thì không bản tin nào bị mất (hoặc đã vào kho, hoặc đã nằm trong khu cách ly kèm lý do).
+    """
     accepted, rejected = [], []
     for record in records:
         try:
@@ -205,7 +224,9 @@ def flush_inventory_batch(engine, records, quarantine_client=None):
 
 
 def main():
-    # Đăng ký ở đây thay vì lúc import: cổng điều hành dùng lại prepare_snapshots trong luồng phụ.
+    """Đọc Kafka liên tục, gom bản tin, ghi vào kho rồi mới commit offset; khi dừng thì ghi nốt."""
+    # Đăng ký bắt tín hiệu dừng ở đây (không phải lúc import), vì cổng điều hành import prepare_snapshots
+    # để dùng trong luồng phụ.
     signal.signal(signal.SIGINT, _signal_handler)
     signal.signal(signal.SIGTERM, _signal_handler)
     logger.info("═" * 60)
@@ -221,6 +242,7 @@ def main():
     total = 0
 
     def flush():
+        """Ghi bộ đệm hiện có vào kho và commit offset Kafka."""
         nonlocal buffer, last_flush, total
         if buffer:
             n = flush_inventory_batch(engine, buffer)

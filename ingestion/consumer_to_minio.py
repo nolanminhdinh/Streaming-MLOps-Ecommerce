@@ -1,18 +1,19 @@
-"""
-consumer_to_minio.py
----------------------
-Kafka Consumer: đọc message từ topic `ecom.orders.raw`, gom theo batch
-(mỗi 60 giây hoặc mỗi 500 message, cái nào đến trước) và ghi xuống MinIO
-Data Lake dưới định dạng Parquet, phân vùng theo ngày + sàn TMĐT.
+"""Consumer ghi kho thô: đọc đơn hàng từ Kafka và lưu nguyên bản vào MinIO (Data Lake) dạng tệp Parquet.
 
-Path trên MinIO:
-  raw/orders/platform={shopee|tiktok}/year=YYYY/month=MM/day=DD/part-<timestamp>-<batch_id>-<rows>.parquet
-  (year/month/day theo múi giờ nghiệp vụ BUSINESS_TZ, mặc định Asia/Ho_Chi_Minh)
+Vị trí trong luồng: Kafka topic `ecom.orders.raw` -> tệp này -> MinIO (lớp Bronze, dữ liệu thô)
+-> bước ETL (warehouse/etl) đọc các tệp mới để đưa vào kho dữ liệu PostgreSQL.
 
-Cấu hình được đọc từ file `.env` ở thư mục gốc dự án (xem `.env.example`).
-Nếu không có `.env`, sẽ dùng giá trị mặc định phù hợp với docker-compose.yml.
+Cách làm:
+  - Gom bản tin vào bộ đệm; đủ 500 bản tin hoặc sau một khoảng thời gian (mặc định trong mã là
+    60 giây, docker-compose đặt 10 giây qua CONSUMER_BATCH_TIMEOUT) thì ghi một lượt ra MinIO.
+  - Mỗi lượt ghi tách theo sàn và theo ngày tạo đơn (giờ Việt Nam), mỗi nhóm thành một tệp:
+      raw/orders/platform={shopee|tiktok|unknown}/year=YYYY/month=MM/day=DD/part-<giờ ghi>-<mã lượt>-<số dòng>.parquet
+  - Chỉ báo cho Kafka "đã đọc xong" (commit offset) SAU KHI ghi MinIO thành công. Nếu tiến trình chết
+    giữa chừng, Kafka sẽ gửi lại các bản tin chưa commit, nên không mất dữ liệu (có thể ghi trùng,
+    bước ETL xử lý trùng sau).
 
-Hoàn thiện Tuần 3: gom batch → DataFrame → Parquet → upload MinIO.
+Thường chạy bên trong service pipeline-worker (scripts/run_pipeline_worker.py khởi động tệp này).
+Cấu hình đọc từ `.env` (mẫu `.env.example`); không có thì dùng mặc định khớp docker-compose.yml.
 """
 
 import io
@@ -34,7 +35,7 @@ from kafka.errors import KafkaError
 from minio import Minio
 from minio.error import S3Error
 
-# Keep this executable directly as well as through the package entry point.
+# Thêm thư mục gốc dự án vào đường dẫn tìm module, để chạy trực tiếp tệp này vẫn import được warehouse.
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from warehouse.etl.quarantine import json_value
 
@@ -50,12 +51,12 @@ MINIO_SECRET_KEY = os.getenv("MINIO_ROOT_PASSWORD", "minioadmin")
 MINIO_BUCKET = os.getenv("MINIO_BUCKET_RAW", "ecom-raw-lake")
 MINIO_SECURE = os.getenv("MINIO_SECURE", "false").lower() == "true"
 
-# Batch config
-BATCH_SIZE = int(os.getenv("CONSUMER_BATCH_SIZE", "500"))      # flush mỗi N messages
-BATCH_TIMEOUT_SEC = int(os.getenv("CONSUMER_BATCH_TIMEOUT", "60"))  # hoặc mỗi N giây
+# Điều kiện ghi một lượt ra MinIO: đủ BATCH_SIZE bản tin, hoặc đã gom BATCH_TIMEOUT_SEC giây.
+BATCH_SIZE = int(os.getenv("CONSUMER_BATCH_SIZE", "500"))
+BATCH_TIMEOUT_SEC = int(os.getenv("CONSUMER_BATCH_TIMEOUT", "60"))
 
-# Phân vùng year/month/day theo múi giờ nghiệp vụ (giống warehouse/etl/transform.py),
-# tránh việc đơn 0h-7h sáng giờ VN bị xếp vào partition ngày hôm trước (UTC).
+# Ngày dùng để chia thư mục tính theo giờ Việt Nam (giống warehouse/etl/transform.py). Nếu tính theo
+# giờ UTC thì đơn đặt lúc 0h-7h sáng ở Việt Nam sẽ bị xếp nhầm vào thư mục của ngày hôm trước.
 BUSINESS_TZ = os.getenv("BUSINESS_TZ", "Asia/Ho_Chi_Minh")
 
 # ─── Logging ───
@@ -66,20 +67,26 @@ logging.basicConfig(
 )
 logger = logging.getLogger("kafka-consumer-minio")
 
-# ─── Graceful shutdown ───
+# ─── Dừng an toàn: khi nhận lệnh dừng, hạ cờ để vòng lặp ghi nốt bộ đệm rồi thoát ───
 _running = True
 
 
 def _signal_handler(sig, frame):
+    """Được gọi khi nhận tín hiệu dừng: hạ cờ _running, vòng lặp chính tự ghi nốt rồi thoát."""
     global _running
     logger.info("Nhận tín hiệu dừng (%s), đang flush batch cuối...", sig)
     _running = False
 
 
-# ─── Kafka Consumer ───
+# ─── Đọc từ Kafka ───
 
 def decode_event(payload):
-    """Keep malformed Kafka payloads auditable instead of blocking a partition."""
+    """Giải mã một bản tin Kafka thành dict.
+
+    Bản tin hỏng (không phải JSON, hoặc JSON nhưng không phải object) không làm dừng việc đọc:
+    nó được bọc lại kèm mã lỗi INVALID_JSON_OBJECT và nội dung gốc, để bước ETL đưa vào khu cách ly
+    và người vận hành vẫn xem lại được.
+    """
     try:
         value = json.loads(payload.decode("utf-8"))
         if isinstance(value, dict):
@@ -89,17 +96,17 @@ def decode_event(payload):
     return {"_ingest_error": "INVALID_JSON_OBJECT", "_raw_message": payload.decode("utf-8", errors="replace")}
 
 def build_consumer(retries: int = 5, retry_delay: float = 3.0) -> KafkaConsumer:
-    """Tạo KafkaConsumer có retry khi Kafka chưa sẵn sàng."""
+    """Kết nối tới Kafka để đọc topic đơn hàng; Kafka chưa sẵn sàng thì thử lại tối đa `retries` lần."""
     for attempt in range(1, retries + 1):
         try:
             consumer = KafkaConsumer(
                 TOPIC_ORDERS,
                 bootstrap_servers=KAFKA_BOOTSTRAP_SERVERS,
                 value_deserializer=decode_event,
-                auto_offset_reset="earliest",
-                group_id="minio-writer-group",
-                enable_auto_commit=False,  # Tắt auto commit để tránh mất dữ liệu khi crash
-                consumer_timeout_ms=1000,  # poll timeout 1s để check _running
+                auto_offset_reset="earliest",  # nhóm đọc mới thì đọc từ bản tin cũ nhất còn lưu
+                group_id="minio-writer-group",  # tên nhóm đọc; Kafka nhớ vị trí đã đọc theo tên này
+                enable_auto_commit=False,  # tự báo "đã đọc xong" sau khi ghi MinIO, không để Kafka tự báo
+                consumer_timeout_ms=1000,  # không có bản tin mới trong 1 giây thì thoát vòng đọc để kiểm tra cờ dừng
             )
             logger.info("Kết nối Kafka Consumer thành công: %s", KAFKA_BOOTSTRAP_SERVERS)
             return consumer
@@ -115,9 +122,10 @@ def build_consumer(retries: int = 5, retry_delay: float = 3.0) -> KafkaConsumer:
     )
 
 
-# ─── MinIO Client ───
+# ─── Kết nối MinIO ───
 
 def build_minio_client() -> Minio:
+    """Tạo kết nối tới MinIO (kho lưu tệp tương thích Amazon S3)."""
     client = Minio(
         MINIO_ENDPOINT,
         access_key=MINIO_ACCESS_KEY,
@@ -129,7 +137,7 @@ def build_minio_client() -> Minio:
 
 
 def ensure_bucket(client: Minio, bucket: str = MINIO_BUCKET):
-    """Tạo bucket nếu chưa tồn tại."""
+    """Tạo bucket (thư mục gốc trên MinIO) nếu chưa có."""
     try:
         if not client.bucket_exists(bucket):
             client.make_bucket(bucket)
@@ -141,54 +149,52 @@ def ensure_bucket(client: Minio, bucket: str = MINIO_BUCKET):
         raise
 
 
-# ─── Batch Processing ───
+# ─── Ghi một lượt ra MinIO ───
 
 def flush_batch_to_minio(
     batch: list[dict],
     minio_client: Minio,
     bucket: str = MINIO_BUCKET,
 ) -> int:
-    """
-    Chuyển batch records thành Parquet và upload lên MinIO.
+    """Ghi các bản tin trong bộ đệm ra MinIO dưới dạng tệp Parquet, tách theo sàn và ngày tạo đơn.
 
-    Phân vùng chuẩn xác theo platform + ngày của từng bản ghi:
-      raw/orders/platform=shopee/year=YYYY/month=MM/day=DD/part-<ts>.parquet
-      raw/orders/platform=tiktok/year=YYYY/month=MM/day=DD/part-<ts>.parquet
-
-    Returns:
-        Số file đã upload.
+    Ví dụ một lượt có đơn Shopee ngày 12 và 13 cùng đơn TikTok ngày 13 sẽ thành 3 tệp:
+      raw/orders/platform=shopee/year=2026/month=12/day=12/part-....parquet
+      raw/orders/platform=shopee/year=2026/month=12/day=13/part-....parquet
+      raw/orders/platform=tiktok/year=2026/month=12/day=13/part-....parquet
+    Trả về số tệp đã ghi. Ghi lỗi thì báo lỗi ra ngoài (không nuốt lỗi) để offset Kafka không bị commit.
     """
     if not batch:
         return 0
 
     df = pd.DataFrame(batch)
 
-    # Xác định platform từ trường _platform (shopee | tiktok)
+    # Xác định sàn của từng dòng từ cột _platform (shopee hoặc tiktok).
     if "_platform" not in df.columns:
         df["_platform"] = "unknown"
-    # Never let groupby silently discard nulls or use untrusted values as paths.
+    # Giữ giá trị sàn gốc ở cột _source_platform để kiểm tra về sau. Giá trị lạ hoặc rỗng được gom về
+    # "unknown": không để mất dòng khi nhóm theo sàn, cũng không dùng chữ tùy ý làm tên thư mục.
     df["_source_platform"] = df["_platform"].map(lambda value: None if pd.isna(value) else str(value))
     df["_platform"] = df["_platform"].astype("string").str.strip().str.lower()
     df["_platform"] = df["_platform"].where(df["_platform"].isin(["shopee", "tiktok"]), "unknown")
 
-    # Lấy timestamp ghi nhận (theo giờ nghiệp vụ)
+    # Thời điểm ghi lượt này (giờ Việt Nam), dùng trong tên tệp.
     now = pd.Timestamp.now(tz=BUSINESS_TZ)
     ts_str = now.strftime("%Y%m%dT%H%M%S")
-    # Hậu tố ngẫu nhiên: 2 lần flush cùng giây (hoặc nhiều consumer song song) không ghi đè file nhau
+    # Mã ngẫu nhiên của lượt ghi: hai lượt trong cùng một giây (hoặc hai consumer chạy song song) không ghi đè tệp của nhau.
     batch_id = uuid.uuid4().hex[:8]
 
-    # Batch có thể trộn Shopee (create_time) và TikTok (created_time).
-    # Parse từng cột rồi kết hợp theo dòng; không chọn một cột cho cả batch.
-    # format="mixed" hỗ trợ ISO timestamps có/không có phần mili giây và offset.
-    # Timestamp không có offset vẫn được hiểu là UTC, giống tầng ETL.
+    # Lấy ngày tạo đơn của từng dòng. Đơn Shopee ghi ở cột create_time, đơn TikTok ở cột created_time,
+    # và một lượt có thể trộn cả hai sàn, nên đọc cả hai cột rồi lấy cột nào có giá trị.
+    # format="mixed" chấp nhận nhiều kiểu viết thời gian; thời gian không ghi múi giờ được coi là UTC (giống bước ETL).
     parsed_dates = pd.Series(pd.NaT, index=df.index, dtype="datetime64[ns, UTC]")
     for time_col in ("create_time", "created_time"):
         if time_col in df.columns:
             parsed_dates = parsed_dates.combine_first(
                 pd.to_datetime(df[time_col], format="mixed", errors="coerce", utc=True)
             )
-    # Đổi sang giờ Việt Nam trước khi lấy ngày, kể cả đơn đến muộn/replay.
-    # Chỉ dùng ngày nhận khi cả hai timestamp đều thiếu hoặc không hợp lệ.
+    # Đổi sang giờ Việt Nam rồi mới lấy năm/tháng/ngày, kể cả với đơn đến muộn hoặc được gửi lại.
+    # Dòng không đọc được thời gian tạo thì dùng thời điểm ghi.
     parsed_dates = parsed_dates.dt.tz_convert(BUSINESS_TZ).fillna(now)
     df["_year"] = parsed_dates.dt.year.astype(int)
     df["_month"] = parsed_dates.dt.month.astype(int)
@@ -196,16 +202,17 @@ def flush_batch_to_minio(
 
     files_uploaded = 0
 
-    # Group by platform và ngày chính xác của bản ghi
+    # Mỗi nhóm (sàn, năm, tháng, ngày) thành một tệp.
     for (platform, yr, mo, dy), group_df in df.groupby(["_platform", "_year", "_month", "_day"]):
         write_df = group_df.drop(columns=["_platform", "_year", "_month", "_day"], errors="ignore")
 
-        # Chuyển DataFrame → PyArrow Table → Parquet bytes
+        # Chuyển bảng dữ liệu sang định dạng Parquet (nén snappy) trong bộ nhớ.
         try:
             table = pa.Table.from_pandas(write_df, preserve_index=False)
         except (pa.ArrowInvalid, pa.ArrowTypeError):
-            # Mixed types (e.g. quantity=2 alongside quantity="bad") must reach
-            # validation, not permanently poison the Kafka partition.
+            # Một cột có kiểu lẫn lộn (ví dụ quantity=2 ở dòng này, quantity="bad" ở dòng khác) thì không
+            # ghi Parquet theo cột được. Khi đó lưu mỗi dòng thành một chuỗi JSON ở cột _raw_payload_json,
+            # để dòng lỗi đi tiếp tới bước kiểm định và bị cách ly, thay vì làm kẹt mãi phân vùng Kafka.
             table = pa.Table.from_pydict({"_raw_payload_json": [
                 json.dumps(json_value(row), ensure_ascii=False, allow_nan=False)
                 for row in write_df.to_dict("records")]})
@@ -214,7 +221,7 @@ def flush_batch_to_minio(
         parquet_bytes = buf.getvalue()
         buf.seek(0)
 
-        # Object path trên MinIO
+        # Đường dẫn tệp trên MinIO; tên tệp có số dòng để tiện đối soát.
         object_name = (
             f"raw/orders/"
             f"platform={platform}/"
@@ -222,7 +229,7 @@ def flush_batch_to_minio(
             f"part-{ts_str}-{batch_id}-{len(group_df)}.parquet"
         )
 
-        # Upload - Không nuốt lỗi để tránh mất dữ liệu khi commit offset
+        # Tải lên MinIO. Lỗi thì báo ra ngoài, để nơi gọi không commit offset Kafka và dữ liệu không bị mất.
         try:
             minio_client.put_object(
                 bucket_name=bucket,
@@ -243,10 +250,12 @@ def flush_batch_to_minio(
     return files_uploaded
 
 
-# ─── Main Loop ───
+# ─── Vòng lặp chính ───
 
 def main():
-    # Đăng ký ở đây thay vì lúc import, để module khác dùng lại hàm trong luồng phụ.
+    """Đọc Kafka liên tục, gom bộ đệm, ghi MinIO rồi mới commit offset; khi dừng thì ghi nốt bộ đệm."""
+    # Đăng ký bắt tín hiệu dừng ở đây (không phải lúc import), để module khác import hàm của tệp này
+    # trong luồng phụ mà không bị lỗi.
     signal.signal(signal.SIGINT, _signal_handler)
     signal.signal(signal.SIGTERM, _signal_handler)
     global _running
@@ -269,12 +278,14 @@ def main():
 
     try:
         while _running:
-            # Poll messages (timeout 1s được set trong consumer_timeout_ms)
+            # Đọc bản tin; nếu 1 giây không có bản tin mới thì vòng for tự kết thúc (consumer_timeout_ms).
             try:
                 for message in consumer:
                     if not _running:
                         break
 
+                    # Gắn thêm thông tin truy vết: lúc nhận, topic, phân vùng và vị trí (offset) của bản tin trong Kafka.
+                    # _pipeline_ingested_at được dùng để đo độ trễ từ lúc nhận đến lúc vào kho.
                     record = dict(message.value)
                     record.update(_pipeline_ingested_at=datetime.now(timezone.utc).isoformat(),
                                   _pipeline_kafka_topic=getattr(message, "topic", None),
@@ -283,11 +294,11 @@ def main():
                     buffer.append(record)
                     total_messages += 1
 
-                    # Check flush conditions
+                    # Đủ số bản tin hoặc đủ thời gian thì ghi một lượt.
                     elapsed = time.time() - last_flush_time
                     if len(buffer) >= BATCH_SIZE or elapsed >= BATCH_TIMEOUT_SEC:
                         n_files = flush_batch_to_minio(buffer, minio_client)
-                        consumer.commit()  # Chỉ commit offset sau khi ghi MinIO thành công
+                        consumer.commit()  # chỉ báo Kafka "đã đọc xong" sau khi ghi MinIO thành công
                         total_files += n_files
                         logger.info(
                             "Batch flushed: %d messages → %d files | "
@@ -298,10 +309,10 @@ def main():
                         last_flush_time = time.time()
 
             except StopIteration:
-                # consumer_timeout_ms hết → kiểm tra flush theo thời gian
+                # Hết 1 giây không có bản tin: chuyển xuống kiểm tra ghi theo thời gian.
                 pass
 
-            # Flush theo timeout ngay cả khi chưa đủ BATCH_SIZE
+            # Lúc ít đơn: đã gom đủ thời gian thì ghi luôn dù chưa đủ BATCH_SIZE bản tin.
             elapsed = time.time() - last_flush_time
             if buffer and elapsed >= BATCH_TIMEOUT_SEC:
                 n_files = flush_batch_to_minio(buffer, minio_client)
@@ -318,7 +329,7 @@ def main():
     except KeyboardInterrupt:
         logger.info("Nhận Ctrl+C, đang dừng...")
     finally:
-        # Flush buffer còn lại
+        # Trước khi thoát, ghi nốt phần còn trong bộ đệm.
         if buffer:
             try:
                 n_files = flush_batch_to_minio(buffer, minio_client)

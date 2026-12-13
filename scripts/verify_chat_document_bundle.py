@@ -1,4 +1,4 @@
-"""Check the reading bundle and archive it without changing any source file."""
+"""Kiểm tra bộ tài liệu đọc gửi kèm rồi nén lại, không sửa tệp nguồn nào."""
 from pathlib import Path
 import csv
 import hashlib
@@ -15,7 +15,7 @@ ARCHIVE = ROOT / (BUNDLE.name + '.zip')
 sys.stdout.reconfigure(encoding='utf-8')
 
 def native(p):
-    # Extended Windows paths require dot segments to be normalized first.
+    # Đường dẫn Windows dạng dài (\\?\) cần chuẩn hóa các đoạn "." và ".." trước.
     text = os.path.abspath(str(p))
     return '\\\\?\\' + text if os.name == 'nt' and not text.startswith('\\\\?\\') else text
 

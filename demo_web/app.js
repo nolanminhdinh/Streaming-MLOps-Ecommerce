@@ -1,3 +1,6 @@
+// Giao diện FlowLab (demo-web, http://localhost:8050): trang trình diễn luồng dữ liệu khi bảo vệ đồ án.
+// Cứ 4 giây đọc /api/state (do scripts/demo_web_server.py trả) rồi vẽ lại: sơ đồ các tầng, số liệu, kịch bản thử,
+// biểu đồ dự báo. Nút bấm gửi POST kèm mã X-Demo-Token để phát một đợt dữ liệu mô phỏng có nhãn WEB...
 'use strict';
 const $ = id => document.getElementById(id);
 const esc = value => String(value ?? '—').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -7,6 +10,7 @@ const empty = text => `<div class="empty-state">${esc(text)}</div>`;
 const pill = (text, style='light') => `<span class="pill ${style}">${esc(text)}</span>`;
 let state = {}, selectedStage = 'kafka', initializedSku = false, busy = false, toastTimer;
 const titles = {overview:'Tổng quan hệ thống',stream:'Luồng dữ liệu trực tiếp',forecast:'Dự báo & quản trị tồn kho',scenarios:'Các tình huống mô phỏng'};
+// Các tầng của pipeline hiển thị trên sơ đồ, kèm lời giải thích khi bấm vào từng tầng.
 const stages = [
   {key:'source',name:'Nguồn dữ liệu',icon:'⇢',description:'Simulator tạo payload Shopee và TikTok. Mỗi đợt có mã WEB… và hai SKU riêng. Hai snapshot tồn kho được gửi trên topic inventory.logs.',evidence:()=>state.run?.run_id ? `Đợt ${state.run.run_id}; ${number(state.run.sent_orders)} bản tin đơn đã được Kafka xác nhận.` : 'Chưa phát đợt demo. Mở Luồng dữ liệu để bắt đầu.'},
   {key:'kafka',name:'Kafka',icon:'≋',description:'Broker nhận bản tin, phân partition và cấp offset. ACK là bằng chứng Kafka đã ghi; trạng thái kết nối chỉ kiểm tra cổng TCP.',evidence:()=>`${number(state.run?.sent_orders || 0)} ACK đơn; ${number(state.run?.sent_inventory || 0)} ACK tồn kho trong đợt hiện tại.`},
@@ -15,6 +19,7 @@ const stages = [
   {key:'postgres',name:'PostgreSQL',icon:'▤',description:'Star Schema lưu dòng đơn và snapshot tồn kho. Khóa nghiệp vụ và upsert xử lý bản tin gửi trùng. Bảng chi tiết lọc đúng mã đợt demo.',evidence:()=>state.warehouse?.ok ? `${number(state.warehouse.run_count)} dòng đơn của đợt; ${number(state.warehouse.orders)} đơn trong toàn bộ kho streaming.` : 'Chưa truy vấn được PostgreSQL.'},
   {key:'model',name:'Model & API',icon:'⌁',description:'FastAPI phục vụ model hiện có và tính cảnh báo nhập hàng. Dự báo dùng nguồn lịch sử theo model; đợt streaming mới không tự huấn luyện lại model.',evidence:()=>{const m=state.api?.model?.data;return m ? `${m.champion_algorithm} · v${m.version} · ${m.model_source}.` : 'Chưa đọc được metadata từ API phục vụ.'}}
 ];
+// Chuyển giữa các màn hình (tổng quan, luồng, dự báo, kịch bản) theo địa chỉ sau dấu #.
 function showView(name){
   if(!titles[name]) name='overview';
   document.querySelectorAll('.view').forEach(el=>el.hidden=el.id!==`view-${name}`);
@@ -34,6 +39,7 @@ $('present-button').addEventListener('click',()=>{document.body.classList.toggle
 function toast(message){$('toast').textContent=message;$('toast').hidden=false;clearTimeout(toastTimer);toastTimer=setTimeout(()=>$('toast').hidden=true,7500);}
 function metric(label,value,note,icon='↗'){return `<div class="metric"><div class="metric-top">${esc(label)}<span>${icon}</span></div><div class="metric-value">${number(value)}</div><div class="metric-note">${esc(note)}</div></div>`;}
 function kv(label,value){return `<div class="kv"><span>${esc(label)}</span><strong>${esc(value)}</strong></div>`;}
+// Vẽ sơ đồ các tầng với trạng thái từng tầng (đã nhận / đang kiểm tra / lỗi).
 function renderPipeline(){
   $('pipeline').innerHTML=stages.map(stage=>{
     const ok=stage.key==='source'?!!state.run?.sent_orders:state.services?.[stage.key]?.ok;
@@ -44,6 +50,7 @@ function renderPipeline(){
   const selected=stages.find(s=>s.key===selectedStage);
   $('stage-detail').innerHTML=`<strong>${esc(selected.name)}.</strong> ${esc(selected.description)}<br><strong>Quan sát:</strong> ${esc(selected.evidence())}`;
 }
+// Vẽ lại toàn bộ trang từ biến state (kết quả lần đọc /api/state gần nhất).
 function render(){
   const run=state.run||{}, lake=state.lake||{}, wh=state.warehouse||{}, worker=state.worker||{};
   const ready=state.api?.ready?.data||{}, model=state.api?.model?.data;
@@ -89,6 +96,7 @@ function render(){
   renderCatalog(wh.catalog||[],ready);
   renderScenarios();
 }
+// Vẽ màn hình kịch bản: chỉ cho bấm "gửi lại đợt cũ" (thử chống trùng) khi đợt gần nhất đã xử lý xong và có checkpoint.
 function renderScenarios(){
   const run=state.run||{},lake=state.lake||{},wh=state.warehouse||{};
   const canReplay=!busy&&run.status==='published'&&state.services?.kafka?.ok&&wh.ok&&wh.run_count===run.valid_orders&&lake.ok&&lake.objects?.length>0&&lake.raw_rows>=run.sent_orders&&lake.processed_objects===lake.objects.length;
@@ -130,6 +138,7 @@ function setHistoryDate(){
 $('history-date').addEventListener('click',setHistoryDate);
 $('sku').addEventListener('change',setHistoryDate);
 $('override-stock').addEventListener('change',()=>{$('current-stock').disabled=!$('override-stock').checked;});
+// Gửi thao tác lên máy chủ demo, kèm mã chống giả mạo yêu cầu (X-Demo-Token).
 async function post(path,body){
   const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json','X-Demo-Token':state.csrf||''},body:JSON.stringify(body),signal:AbortSignal.timeout(25000)});
   const payload=await response.json();
@@ -159,6 +168,7 @@ $('predict-button').addEventListener('click',async()=>{
   }catch(error){$('forecast-subtitle').textContent='Truy vấn chưa thành công.';$('forecast-chart').className='chart-empty';$('forecast-chart').innerHTML=empty(error.message);toast(error.message);}
   finally{button.disabled=false;button.textContent='⌁ Chạy dự báo';}
 });
+// Vẽ biểu đồ dự báo nhu cầu bằng SVG.
 function drawChart(rows){
   if(!rows.length){$('forecast-chart').innerHTML=empty('API không trả ngày dự báo.');return;}
   const width=760,height=265,left=45,right=18,top=22,bottom=43;
@@ -183,6 +193,7 @@ $('inventory-button').addEventListener('click',async()=>{
   finally{button.disabled=false;button.textContent='Kiểm tra nhập hàng →';}
 });
 let polling=false;
+// Đọc trạng thái mới từ máy chủ (gọi mỗi 4 giây).
 async function poll(){
   if(polling)return;polling=true;
   try{const response=await fetch('/api/state',{cache:'no-store',signal:AbortSignal.timeout(8000)});if(!response.ok)throw new Error('Không đọc được trạng thái');state=await response.json();render();}

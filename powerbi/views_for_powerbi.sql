@@ -1,6 +1,8 @@
 -- =============================================================
 -- views_for_powerbi.sql
--- Các SQL Views phục vụ mô hình hóa dữ liệu trên Power BI Desktop (Tuần 9)
+-- Các view cũ trong schema public, viết cho bản Power BI đầu tiên. Nay báo cáo đọc schema mart,
+-- nhưng schema bi (bi_schema.sql) vẫn dựa vào vài view ở đây nên phải giữ.
+-- Chạy bởi powerbi/export_powerbi_dataset.py và warehouse/reporting/install.py.
 -- =============================================================
 
 -- 1. View Tổng quan Điều hành (Executive Daily Summary)
@@ -29,7 +31,7 @@ GROUP BY
     d.full_date, d.year, d.month, d.day_name, d.is_weekend, d.is_mega_sale, f.platform;
 
 
--- 2. Demand rows are separated by origin, with Vietnam-local timestamps in the warehouse.
+-- 2. Dòng nhu cầu (số lượng bán theo ngày) tách theo nguồn dữ liệu; thời gian trong kho đã là giờ Việt Nam.
 CREATE OR REPLACE VIEW vw_powerbi_demand_rows AS
 SELECT 'unverified_warehouse'::TEXT AS data_origin, ''::TEXT AS source_dataset,
        p.sku::TEXT, p.product_name::TEXT, p.category::TEXT,
@@ -86,7 +88,7 @@ SELECT sku, product_name, category, revenue, total_units,
        data_origin, mean_demand AS mean_demand_exact, std_demand AS std_demand_exact
 FROM classified;
 
--- Existing financial/inventory dashboards remain scoped to the streaming origin.
+-- Các báo cáo doanh thu/tồn kho cũ chỉ tính dữ liệu đi qua pipeline (không gồm dữ liệu lịch sử CSV).
 CREATE OR REPLACE VIEW vw_powerbi_abc_xyz_matrix AS
 SELECT sku::VARCHAR(50), product_name::VARCHAR(500), category::VARCHAR(100),
        revenue, total_units::BIGINT, cum_share_pct, abc_class,
@@ -115,9 +117,9 @@ matrix_params AS (
         mean_demand_exact AS avg_daily_demand,
         std_demand_exact AS std_daily_demand,
         matrix_segment,
-        -- Same 95% service level and minimum floors as the Python policy.
+        -- Tồn an toàn theo mức phục vụ 95% (z = 1,645), cùng mức sàn tối thiểu với chính sách viết bằng Python.
         GREATEST(1, CEIL(1.645 * std_demand_exact * SQRT(3))) AS safety_stock,
-        -- ROP = ceil(avg * 3 + SS)
+        -- Điểm đặt hàng ROP = làm tròn lên(nhu cầu trung bình x 3 ngày + tồn an toàn)
         GREATEST(GREATEST(1, CEIL(1.645 * std_demand_exact * SQRT(3))) + 1,
                  CEIL(mean_demand_exact * 3 + GREATEST(1, CEIL(1.645 * std_demand_exact * SQRT(3))))) AS reorder_point
     FROM vw_powerbi_abc_xyz_by_origin WHERE data_origin = 'unverified_warehouse'
@@ -167,7 +169,7 @@ WHERE f.is_cancelled = FALSE
 GROUP BY g.state, g.region, f.platform;
 
 
--- 5. Accuracy requires matching provenance and explicitly confirmed daily coverage.
+-- 5. So dự báo với thực tế: chỉ chấm khi dự báo và thực tế cùng nguồn dữ liệu và ngày đó đã được xác nhận đủ dữ liệu.
 CREATE OR REPLACE VIEW vw_powerbi_forecast_vs_actual AS
 WITH ranked_forecasts AS (
     SELECT fp.*, ROW_NUMBER() OVER (

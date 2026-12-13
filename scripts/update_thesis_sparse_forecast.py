@@ -1,4 +1,4 @@
-"""Create the 8 November thesis revision from the preserved 7 November copy."""
+"""Tạo bản báo cáo đồ án ngày 08/11 từ bản ngày 07/11 đã lưu (bản cũ, không còn dùng)."""
 from pathlib import Path
 from datetime import datetime
 import json
@@ -142,7 +142,7 @@ def configure_table(table):
 
 def main():
     layout.configure_table = configure_table
-    # Preserve the original report illustrations alongside the editable Markdown.
+    # Giữ hình minh họa gốc của báo cáo bên cạnh nguồn Markdown.
     assets = OUT / "assets"
     assets.mkdir(exist_ok=True)
     for name in ["architecture.png", "schema.png", "features.png"]:

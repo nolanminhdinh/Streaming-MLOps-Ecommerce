@@ -1,7 +1,7 @@
-"""Bounded labelled Kafka -> raw -> warehouse -> API acceptance with saved data.
+"""Kiểm thử nghiệm thu có giới hạn: gửi dữ liệu có nhãn qua Kafka -> kho thô -> kho -> API, lưu lại kết quả.
 
-Test facts are retained under a unique CMP prefix. No training, Registry writes,
-checkpoint resets, coverage certification or business-data deletion is performed.
+Dữ liệu thử được giữ trong kho với tiền tố mã CMP riêng. Không huấn luyện, không ghi Registry, không đặt lại
+checkpoint, không xác nhận ngày, không xóa dữ liệu nghiệp vụ.
 """
 from datetime import datetime,timedelta,timezone
 import argparse
@@ -99,7 +99,7 @@ def main():
         write(out/"warehouse-output.json",facts);write(out/"pipeline-observations.json",observations)
         assert len(facts)==2 and sum(r["quantity"] for r in facts)==10 and facts[0]["quantity"]==7
         lake=build_minio_client();raw=[];objects=[];rejects=[]
-        # Only inspect raw object timestamps generated during this labelled test.
+        # Chỉ xét các tệp thô được tạo trong lượt thử có nhãn này.
         for obj in lake.list_objects(MINIO_BUCKET,prefix="raw/orders/",recursive=True):
             if not obj.object_name.endswith(".parquet") or obj.last_modified<now-timedelta(seconds=3):continue
             frame=read_parquet_from_minio(lake,MINIO_BUCKET,obj.object_name)

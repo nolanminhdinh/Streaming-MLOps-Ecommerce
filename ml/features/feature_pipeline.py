@@ -317,7 +317,7 @@ def build_feature_store(
     if valid_features.empty:
         dates = pd.to_datetime(daily_df["date"])
         calendar_days = (dates.max().normalize() - dates.min().normalize()).days + 1
-        minimum_days = max_lag + 2  # lag burn-in plus the next-day target
+        minimum_days = max_lag + 2  # số ngày khởi động cho đặc trưng trễ, cộng ngày có nhãn t+1
         raise ValueError(
             "Feature Store không có dòng huấn luyện hợp lệ: warehouse chỉ có "
             f"{calendar_days} ngày lịch, trong khi lag lớn nhất là {max_lag}. "

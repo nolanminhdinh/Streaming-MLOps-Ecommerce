@@ -1,7 +1,7 @@
-"""Small live HTTP forecast benchmark; fail if any response uses heuristic.
+"""Đo nhanh API dự báo đang chạy bằng 20 yêu cầu; báo lỗi nếu có kết quả nào dùng heuristic thay vì mô hình.
 
-Replays an existing audit target/SKU so the idempotent audit insert adds no
-forecast rows. This is a 20-request smoke benchmark, not a production load SLA.
+Gọi lại đúng SKU/ngày đã có trong bảng lưu dự báo, nên không thêm dòng dự báo mới.
+Đây là phép thử nhanh, không phải cam kết hiệu năng khi tải thật.
 """
 from concurrent.futures import ThreadPoolExecutor
 import json

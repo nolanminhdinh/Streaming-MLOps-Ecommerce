@@ -1,3 +1,4 @@
+// Bảng so sánh mọi sản phẩm (doanh thu hai kỳ, nhịp bán, tồn, dự báo), dùng trong trang Sản phẩm. API: /api/catalog.
 import { URGENCY_TONE, api, fill, h, matches, money, num, pct, productHref, segmented, setQuery, skeleton, strip, table, tag, day } from './core.js';
 import { spark } from './charts.js';
 import { change, readScope, scopeBar, scopeQuery, view } from './period.js';

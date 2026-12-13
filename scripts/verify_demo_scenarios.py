@@ -1,8 +1,7 @@
-"""Read-only independent verification of a scenario triggered from the demo UI.
+"""Kiểm chứng độc lập (chỉ đọc) một kịch bản được bấm từ trang demo FlowLab.
 
-Run inside demo-web (has Kafka/MinIO/PostgreSQL network access). This never
-publishes, commits consumer offsets, runs ETL, or changes inventory/model state.
-Evidence is written only to data/demo/evidence/<suite>/.
+Chạy bên trong container demo-web (có đường mạng tới Kafka/MinIO/PostgreSQL). Không gửi bản tin, không commit
+offset, không chạy ETL, không đổi tồn kho hay mô hình. Bằng chứng chỉ ghi vào data/demo/evidence/<bộ thử>/.
 """
 from __future__ import annotations
 
@@ -270,7 +269,7 @@ def verify_inventory(case, output):
     if row["alert_level"] == "NORMAL":
         assert row["recommended_reorder_qty"] == 0
     elif stock==0:
-        # Mean exposed by the API is rounded to one decimal; allow that rounding.
+        # API làm tròn trung bình tới một chữ số lẻ; cho phép sai lệch do làm tròn.
         low = row["reorder_point"]+math.ceil((row["avg_daily_demand"]-.05)*7)
         high = row["reorder_point"]+math.ceil((row["avg_daily_demand"]+.05)*7)
         assert low<=row["recommended_reorder_qty"]<=high

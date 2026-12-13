@@ -1,8 +1,9 @@
-"""Local defense console. Real Kafka writes; read-only probes; no Docker socket.
+"""Máy chủ của trang trình diễn FlowLab (service demo-web, http://localhost:8050).
 
-Run through ``docker compose --profile demo up -d --build demo-web``.
-The standard-library HTTP server also renders an honest disconnected UI without
-pipeline dependencies, useful for diagnosing an unavailable Docker installation.
+Phát đợt dữ liệu mô phỏng thật vào Kafka; các tầng khác chỉ được đọc (không có quyền điều khiển Docker).
+Chạy bằng ``docker compose --profile demo up -d --build demo-web``.
+Dùng máy chủ HTTP có sẵn của Python, nên khi thiếu dịch vụ vẫn hiện được giao diện báo "mất kết nối"
+đúng sự thật, giúp chẩn đoán khi Docker chưa chạy.
 """
 from __future__ import annotations
 
@@ -64,7 +65,7 @@ def api_call(path, body=None):
 def make_events(run_id, count, invalid):
     from data_simulator.data_simulator import ECommerceSimulator
     simulator = ECommerceSimulator(cancel_rate=0)
-    # A freshly-created order is UNPAID: do not invent future delivery timestamps.
+    # Đơn vừa tạo ở trạng thái UNPAID: không bịa ra các mốc giao hàng trong tương lai.
     simulator._resolve_shopee_status = lambda _: ("UNPAID", 0)
     simulator._resolve_tiktok_status = lambda _: ("UNPAID", 0)
     now = datetime.now(timezone.utc)
@@ -88,7 +89,7 @@ def make_events(run_id, count, invalid):
         if bad:
             event["quantity"] = -1
         events.append({"topic": "orders", "key": order_id, "payload": event, "invalid": bad})
-    # Dedicated SKUs prevent demo snapshots from replacing business inventory.
+    # Dùng SKU riêng cho demo để ảnh chụp tồn kho của demo không ghi đè tồn kho thật.
     for suffix, stock in (("-S", 50), ("-T", 8)):
         sku = run_id + suffix
         events.append({"topic": "inventory", "key": sku, "payload": {
@@ -245,7 +246,7 @@ class Console:
         prefix = run["run_id"] + "-"
         dates = {str(e["payload"].get("create_time") or e["payload"].get("created_time"))[:10]
                  for e in run.get("events", []) if e["topic"] == "orders"}
-        # Source timestamps are UTC; inspect both possible business dates.
+        # Thời gian nguồn là UTC; kiểm cả hai ngày nghiệp vụ có thể ứng với nó (giờ Việt Nam lệch 7 giờ).
         days = set()
         for value in dates:
             date = datetime.fromisoformat(value)
@@ -262,7 +263,7 @@ class Console:
                     if count:
                         result["raw_rows"] += count
                         result["objects"].append({"name": obj.object_name, "rows": count})
-        # Match exact labelled records, never present total quarantine as this run.
+        # Chỉ đếm đúng các bản ghi có nhãn của đợt này, không lấy tổng vùng cách ly làm kết quả của đợt.
         for obj in client.list_objects(bucket, prefix="quarantine/orders/", recursive=True):
             if obj.last_modified.timestamp() < run["started_at"] - 3:
                 continue
@@ -335,7 +336,7 @@ class Console:
                      "notes": ["Dữ liệu WEB… là dữ liệu mô phỏng có nhãn, được gửi qua Kafka thật.",
                                "Model hiện có dùng lịch sử riêng. Đơn vừa phát không tự huấn luyện model.",
                                "Readiness và kiểm tra luồng không phải bằng chứng chất lượng dự báo."]}
-            # Do not combine evidence from an old run with a newly-started run.
+            # Không trộn bằng chứng của đợt cũ với đợt vừa bắt đầu.
             if self.snapshot.get("run_id") != self.run.get("run_id"):
                 state["warehouse"] = {"ok": False, "pending": True}
                 state["lake"] = {"ok": False, "pending": True}

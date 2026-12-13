@@ -35,6 +35,7 @@ def _kafka_clients():
 
 
 def _close_kafka_clients():
+    """Đóng các kết nối Kafka đang giữ khi tiến trình kết thúc."""
     for client in _clients.values():
         try:
             client.close()
@@ -66,6 +67,7 @@ def kafka_offsets() -> dict:
 
 
 def worker_state() -> dict:
+    """Trạng thái pipeline-worker từ status.json và checkpoint.json: còn khỏe không, số tệp chờ, các tệp vừa xử lý."""
     status = read_json(STATUS, {}) or {}
     checkpoint = read_json(CHECKPOINT, {}) or {}
     age = time.time() - status["checked_at"] if status.get("checked_at") else None
@@ -116,12 +118,14 @@ class FlowSampler:
         self.started = False
 
     def ensure_started(self):
+        """Khởi động luồng lấy mẫu chạy nền ở lần xem đầu tiên."""
         with self.lock:
             if not self.started:
                 threading.Thread(target=self._loop, daemon=True, name="flow-sampler").start()
                 self.started = True
 
     def view(self) -> dict:
+        """Trả mẫu mới nhất cho trang Luồng dữ liệu và đánh thức luồng lấy mẫu nếu đang nghỉ."""
         self.last_viewed = time.time()
         self.ensure_started()
         self.wake.set()
@@ -137,6 +141,7 @@ class FlowSampler:
             time.sleep(3)
 
     def sample(self):
+        """Lấy một mẫu: offset Kafka, trạng thái worker, các mẻ ETL, đơn mới nhất, độ mới dữ liệu. Nguồn nào lỗi thì ghi lỗi cho nguồn đó."""
         state = {"checked_at": time.time(), "loading": False}
         for name, reader in (("kafka", kafka_offsets), ("worker", worker_state), ("etl", etl_history),
                              ("orders", reporting.latest_orders), ("freshness", reporting.freshness)):
@@ -169,6 +174,7 @@ def throughput(samples: list[tuple], bucket: float = 15.0, span: float = 600.0) 
 
 
 def minio_client():
+    """Tạo kết nối tới MinIO (kho thô) theo biến môi trường."""
     import urllib3
     from minio import Minio
     return Minio(os.getenv("MINIO_ENDPOINT_HOST", "localhost:9000"),
@@ -185,6 +191,7 @@ SAFE_COLUMNS = ("_platform", "order_sn", "order_id", "item_sku", "seller_sku", "
 
 
 def preview_object(name: str, limit: int = 50) -> dict:
+    """Đọc thử một tệp Parquet trong kho thô hoặc vùng cách ly để xem trên trang (tối đa `limit` dòng, đã bỏ cột thông tin cá nhân)."""
     if not name.startswith(("raw/orders/", "quarantine/orders/")) or ".." in name:
         raise ValueError("Chỉ xem được tệp trong raw/orders và quarantine/orders.")
     response = minio_client().get_object(BUCKET, name)
