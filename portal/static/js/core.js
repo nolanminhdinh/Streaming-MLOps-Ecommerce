@@ -116,7 +116,9 @@ function compare(x, y, desc) {
 }
 
 // Cột có `sort` (hàm lấy giá trị so sánh) thì bấm tiêu đề để sắp xếp. Truyền `order` để giữ lựa chọn khi dựng lại bảng.
-export function table(columns, rows, { onpick, selected, none = 'Chưa có dữ liệu', order = {}, tall } = {}) {
+// `key(row)` gắn mã cho từng dòng (data-key) để trang cập nhật đúng một dòng mà không vẽ lại cả bảng.
+// `tall` là chiều cao tối đa của khung cuộn: số (px) hoặc chuỗi CSS như 'calc(100vh - 200px)'.
+export function table(columns, rows, { onpick, selected, none = 'Chưa có dữ liệu', order = {}, tall, key } = {}) {
   if (!rows.length) return h('p', { class: 'muted' }, none);
   const kind = (c) => [c.num && 'num', c.wide && 'wide', c.roomy && 'roomy', c.main && 'main'].filter(Boolean).join(' ') || null;
   const titles = h('tr', {}), body = h('tbody', {});
@@ -131,12 +133,12 @@ export function table(columns, rows, { onpick, selected, none = 'Chưa có dữ 
     fill(titles, columns.map((c, i) => h('th', { class: kind(c), 'aria-sort': c === by ? (order.desc ? 'descending' : 'ascending') : null }, !c.sort ? c.label
       : h('button', { type: 'button', onclick: () => arrange(c, i) }, c.label, h('i', { 'aria-hidden': 'true' }, c !== by ? '↕' : order.desc ? '↓' : '↑')))));
     fill(body, (by ? [...rows].sort((a, b) => compare(by.sort(a), by.sort(b), order.desc)) : rows).map((row) => h('tr', {
-      class: [onpick && 'pick', selected?.(row) && 'on'].filter(Boolean).join(' ') || null, tabindex: onpick ? 0 : null,
+      class: [onpick && 'pick', selected?.(row) && 'on'].filter(Boolean).join(' ') || null, tabindex: onpick ? 0 : null, 'data-key': key?.(row),
       onclick: onpick && (() => onpick(row)), onkeydown: onpick && ((e) => { if (e.key === 'Enter') onpick(row); }),
     }, columns.map((c) => h('td', { class: kind(c) }, c.cell(row) ?? '–')))));
   };
   draw();
-  return h('div', { class: tall ? 'scroll tall' : 'scroll', style: tall && { maxHeight: tall + 'px' } }, h('table', {}, h('thead', {}, titles), body));
+  return h('div', { class: tall ? 'scroll tall' : 'scroll', style: tall && { maxHeight: typeof tall === 'number' ? tall + 'px' : tall } }, h('table', {}, h('thead', {}, titles), body));
 }
 
 export function segmented(label, options, value, onchange) {

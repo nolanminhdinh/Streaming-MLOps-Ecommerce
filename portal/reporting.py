@@ -190,7 +190,10 @@ def replenishment() -> dict:
                r.reorder_point::FLOAT, r.order_up_to::FLOAT, r.recommended_order_qty::FLOAT, r.lead_time_days,
                r.service_level::FLOAT, r.days_of_cover::FLOAT, r.action_status, r.urgency, r.demand_source,
                r.projected_stockout_date, r.order_by_date, r.order_value_at_selling_price::FLOAT AS order_value,
-               r.reason, r.inventory_age_days, p.reference_selling_price::FLOAT AS price, d.full_date AS evaluated_on, m.version_label AS model
+               r.reason, r.inventory_age_days, p.reference_selling_price::FLOAT AS price, d.full_date AS evaluated_on, m.version_label AS model,
+               -- Các thành phần của công thức, để trang Đặt hàng giải thích từng bước vì sao ra điểm đặt và số lượng đề xuất.
+               r.demand_lead_time::FLOAT, r.avg_daily_demand::FLOAT, r.sigma_daily::FLOAT, r.forecast_next_7d::FLOAT,
+               r.lead_time_defaulted
         FROM mart.fact_replenishment_daily r
         JOIN mart.dim_product p USING (product_key) JOIN mart.dim_date d ON d.date_key = r.evaluation_date_key
         JOIN mart.dim_model m USING (model_key)
