@@ -91,7 +91,9 @@ def warehouse(conn):
     return {"fact_orders": one("SELECT COUNT(*) FROM Fact_Orders"),
             "fact_inventory": one("SELECT COUNT(*) FROM Fact_Inventory_Daily"),
             "mart_sales_line": one("SELECT COUNT(*) FROM mart.fact_sales_line"),
-            "last_loaded_age_s": round(one("SELECT EXTRACT(EPOCH FROM NOW() - MAX(loaded_at)) FROM Fact_Orders") or 0, 1)}
+            # clock_timestamp() là giờ hiện tại thật. NOW() là giờ bắt đầu giao dịch; kết nối này giữ một giao dịch
+            # suốt lượt chạy nên NOW() đứng yên và tuổi dữ liệu ở cuối lượt ra số âm.
+            "last_loaded_age_s": round(one("SELECT EXTRACT(EPOCH FROM clock_timestamp() - MAX(loaded_at)) FROM Fact_Orders") or 0, 1)}
 
 
 def worker_status():

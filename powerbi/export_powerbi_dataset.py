@@ -123,15 +123,58 @@ def _database_url() -> str:
     )
 
 
+def split_sql_statements(script: str) -> list[str]:
+    """Tách tệp SQL thành từng câu lệnh theo dấu chấm phẩy.
+
+    Bỏ comment "--" trước khi tách, và không tách ở dấu chấm phẩy nằm trong chuỗi '...'.
+    Trước đây tệp bị cắt theo mọi dấu chấm phẩy, nên chỉ cần một comment có dấu này là
+    pipeline-worker không khởi động được (lỗi "can't execute an empty query").
+    """
+    statements: list[str] = []
+    current: list[str] = []
+    i, n = 0, len(script)
+    in_string = False
+    while i < n:
+        ch = script[i]
+        if in_string:
+            current.append(ch)
+            if ch == "'":
+                # Hai dấu nháy liền nhau là dấu nháy thật trong chuỗi, chưa đóng chuỗi.
+                if i + 1 < n and script[i + 1] == "'":
+                    current.append("'")
+                    i += 1
+                else:
+                    in_string = False
+        elif ch == "'":
+            in_string = True
+            current.append(ch)
+        elif ch == "-" and script.startswith("--", i):
+            # Bỏ phần comment tới hết dòng, giữ ký tự xuống dòng.
+            end = script.find("\n", i)
+            i = n if end == -1 else end
+            continue
+        elif ch == ";":
+            statement = "".join(current).strip()
+            if statement:
+                statements.append(statement)
+            current = []
+        else:
+            current.append(ch)
+        i += 1
+    tail = "".join(current).strip()
+    if tail:
+        statements.append(tail)
+    return statements
+
+
 def _install_views(conn: Any) -> None:
     from sqlalchemy import text
     sql_path = os.path.join(os.path.dirname(__file__), "views_for_powerbi.sql")
     with open(sql_path, "r", encoding="utf-8") as sql_file:
         script = sql_file.read()
     # Tệp view chỉ gồm các câu CREATE OR REPLACE VIEW độc lập; chạy từng câu một để chạy được với SQLAlchemy 2.x.
-    for statement in script.split(";"):
-        if statement.strip():
-            conn.execute(text(statement))
+    for statement in split_sql_statements(script):
+        conn.execute(text(statement))
 
 
 def _query(conn: Any, sql: str) -> list[dict[str, Any]]:

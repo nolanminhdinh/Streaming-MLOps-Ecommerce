@@ -43,3 +43,13 @@ def test_failed_etl_status_does_not_advance_checkpoint(tmp_path, status):
         with pytest.raises(RuntimeError, match='ETL did not complete'):
             worker.run_cycle({}, path)
     assert not path.exists()
+
+
+def test_view_script_splits_into_create_statements_even_with_semicolons_in_comments():
+    # Một comment có dấu chấm phẩy từng làm pipeline-worker dừng lúc khởi động ("empty query").
+    script = (Path(exporter.__file__).parent / "views_for_powerbi.sql").read_text(encoding="utf-8")
+    statements = exporter.split_sql_statements(script)
+    assert statements
+    assert all(statement.upper().startswith("CREATE") for statement in statements)
+    sample = "-- ghi chú; có dấu chấm phẩy\nSELECT 'a;b' AS x;\n-- chỉ có comment;\nSELECT 'it''s' AS y"
+    assert exporter.split_sql_statements(sample) == ["SELECT 'a;b' AS x", "SELECT 'it''s' AS y"]

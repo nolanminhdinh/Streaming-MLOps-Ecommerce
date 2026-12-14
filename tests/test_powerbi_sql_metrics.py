@@ -55,7 +55,7 @@ def sql_cohort(tmp_path):
                 VALUES (:id,:order_id,:platform,:line,:day,:shop,1,:qty,:subtotal,:amount,:cancelled,1,0,0)"""),
                 [dict(zip(["id","order_id","platform","line","day","shop","qty","subtotal","amount","cancelled"], row)) for row in values])
             view_script = (Path(exporter.__file__).parent / "views_for_powerbi.sql").read_text(encoding="utf-8")
-            for statement in view_script.split(";"):
+            for statement in exporter.split_sql_statements(view_script):
                 if "CREATE OR REPLACE VIEW vw_powerbi_executive_summary AS" in statement or "CREATE OR REPLACE VIEW vw_powerbi_geographic_sales AS" in statement:
                     conn.exec_driver_sql(statement.replace("CREATE OR REPLACE VIEW", "CREATE TEMP VIEW"))
             yield conn, captured
@@ -119,7 +119,7 @@ def test_inventory_sql_policy_matches_api_and_normal_has_no_reorder():
                                       ('NORMAL',1::NUMERIC,1::NUMERIC,'BX','unverified_warehouse'))
                 v(sku,mean_demand_exact,std_demand_exact,matrix_segment,data_origin)""")
             script = (Path(exporter.__file__).parent / "views_for_powerbi.sql").read_text(encoding="utf-8")
-            statement = next(part for part in script.split(";") if "CREATE OR REPLACE VIEW vw_powerbi_inventory_health AS" in part)
+            statement = next(part for part in exporter.split_sql_statements(script) if "CREATE OR REPLACE VIEW vw_powerbi_inventory_health AS" in part)
             conn.execute(text(statement.replace("CREATE OR REPLACE VIEW", "CREATE TEMP VIEW")))
             rows = {row["sku"]: row for row in conn.execute(text("SELECT * FROM vw_powerbi_inventory_health")).mappings()}
             for sku, mean, sigma in [("ZERO", 0, 0), ("NORMAL", 1, 1)]:

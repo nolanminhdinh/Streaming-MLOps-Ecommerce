@@ -31,7 +31,7 @@ GROUP BY
     d.full_date, d.year, d.month, d.day_name, d.is_weekend, d.is_mega_sale, f.platform;
 
 
--- 2. Dòng nhu cầu (số lượng bán theo ngày) tách theo nguồn dữ liệu; thời gian trong kho đã là giờ Việt Nam.
+-- 2. Dòng nhu cầu (số lượng bán theo ngày) tách theo nguồn dữ liệu. Thời gian trong kho đã là giờ Việt Nam.
 CREATE OR REPLACE VIEW vw_powerbi_demand_rows AS
 SELECT 'unverified_warehouse'::TEXT AS data_origin, ''::TEXT AS source_dataset,
        p.sku::TEXT, p.product_name::TEXT, p.category::TEXT,
